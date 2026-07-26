@@ -1,0 +1,7 @@
+upload:
+  - source: "https://github.com/envoyproxy/envoy/releases/download/v1.38.3/envoy-1.38.3-linux-x86_64"
+    target: /sandbox/upload-test/envoy-1.38.3-linux-x86_64
+  - source: /etc/hosts
+    target: /sandbox/upload-test/hosts
+  - source: Readme.md
+    target: /sandbox/upload-test/Readme.md

@@ -1,0 +1,10 @@
+.env
+.secrets.env
+.tmp.env
+.wiki/*
+!.wiki/wiki.json
+
+.firecrawl
+
+.sandbox/.cache
+

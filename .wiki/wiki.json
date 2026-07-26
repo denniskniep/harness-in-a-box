@@ -1,0 +1,59 @@
+[
+    {
+        "name": "gitingest",
+        "description": "gitingest - Turn any Git repository into a simple text digest of its codebase. This is useful for feeding a codebase into any LLM",
+        "url": "https://gitingest.com/",
+        "max-depth": 999
+    },
+    {
+        "name": "firecrawl",
+        "description": "firecrawl - Search the web, scrape any page, and interact with it, all through one API.",
+        "url": "https://docs.firecrawl.dev/",
+        "max-depth": 999,
+        "scraper": [
+            "firecrawl_crawl"
+        ],
+        "exclude": [
+            "ja/*",
+            "pt-BR/*",
+            "zh/*",
+            "es/*",
+            "fr/*"
+        ]
+    },
+    {
+        "name": "litefuse",
+        "description": "litefuse - Agent Observability and Evaluation Platform",
+        "url": "https://litefuse.ai/en/docs",
+        "max-depth": 999,
+        "scraper": [
+            "firecrawl_crawl"
+        ]
+    },
+    {
+        "name": "openshell",
+        "description": "openshell - safe, private runtime for autonomous AI agents. It provides sandboxed execution environments",
+        "url": "https://docs.nvidia.com/openshell/latest",
+        "max-depth": 999,
+        "scraper": [
+            "firecrawl_crawl"
+        ]
+    },
+    {
+        "name": "crawl4ai",
+        "description": "crawl4ai - Web Crawler & Scraper",
+        "url": "https://docs.crawl4ai.com/",
+        "max-depth": 999,
+        "exclude": [
+            "terms",
+            "support",
+            "privacy",
+            "marketplace/*",
+            "docs/*",
+            "CONTRIBUTING/*",
+            "branding",
+            "assets/*",
+            "stats"
+        ]
+    }
+]
