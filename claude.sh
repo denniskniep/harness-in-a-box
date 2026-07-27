@@ -80,10 +80,12 @@ if command -v setfacl &>/dev/null && command -v getfacl &>/dev/null; then
         echo "Fix with: setfacl -R -d -m o::rwX \"$WORKDIR\" && setfacl -R -m o::rwX \"$WORKDIR\"" >&2
         exit 1
     fi
-else
+elif [[ "$(uname)" != "Darwin" ]]; then
     echo "Error: 'setfacl'/'getfacl' not found (apt install acl) -- required to verify default ACLs for new files under $WORKDIR." >&2
     exit 1
 fi
+# On macOS, default ACLs are unsupported regardless of container runtime (Docker/Podman).
+# The VM + virtiofs layer handles host<->container file sharing; the world-rw check above suffices.
 
 SECRETS_FILE="$SCRIPT_DIR/.secrets.env"
 ENV_FILE="$SCRIPT_DIR/.env"
@@ -150,7 +152,7 @@ TMP_POLICY="$(mktemp)"
 cp "$SCRIPT_DIR/sandbox/policy.yaml" "$TMP_POLICY"
 while IFS='=' read -r key val || [ -n "$key" ]; do
     case "$key" in ''|'#'*) continue ;; esac
-    sed -i "s|\$$key|$val|g" "$TMP_POLICY"
+    tmp_sed="$(mktemp)" && sed "s|\$$key|$val|g" "$TMP_POLICY" > "$tmp_sed" && mv "$tmp_sed" "$TMP_POLICY"
 done < "$ENV_FILE"
 
 if [ -n "$(docker compose -f "$FIRECRAWL_COMPOSE" ps -q --status running)" ]; then
@@ -204,8 +206,11 @@ if [ -f "$UPLOAD_YAML" ]; then
     done <<< "$UPLOAD_TSV"
 fi
 
-# Build driver config: bind-mount the workdir + named volume for .claude/projects
-DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/claude\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]}}"
+# Build driver config: bind-mount the workdir as a named subdirectory under /sandbox/development/claude
+# so multiple repos can sit side-by-side when additional repos are uploaded via .sandbox/config.yaml.
+WORKDIR_BASENAME="$(basename "$WORKDIR")"
+_MOUNTS="[{\"type\":\"bind\",\"source\":\"$WORKDIR\",\"target\":\"/sandbox/development/claude/$WORKDIR_BASENAME\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]"
+DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$_MOUNTS},\"podman\":{\"mounts\":$_MOUNTS}}"
 
 # Create sandbox
 echo "Starting sandbox '$SANDBOX_NAME'..."
@@ -214,7 +219,7 @@ openshell sandbox create \
     --from "$SCRIPT_DIR/sandbox" \
     --no-keep \
     --tty \
-    --gpu \
+    $( [[ "$(uname)" != "Darwin" ]] && echo --gpu ) \
     --env FIRECRAWL_API_URL=http://host.docker.internal:3002 \
     --env FIRECRAWL_API_KEY=notnecessary \
     --env NODE_USE_ENV_PROXY=0 \
