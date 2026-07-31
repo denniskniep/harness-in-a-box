@@ -207,9 +207,18 @@ if [ -f "$UPLOAD_YAML" ]; then
 fi
 
 # Build driver config: bind-mount the workdir as a named subdirectory under /sandbox/development/claude
-# so multiple repos can sit side-by-side when additional repos are uploaded via .sandbox/config.yaml.
+# so multiple repos can sit side-by-side. Additional mounts from .sandbox/config.yaml are appended.
 WORKDIR_BASENAME="$(basename "$WORKDIR")"
-_MOUNTS="[{\"type\":\"bind\",\"source\":\"$WORKDIR\",\"target\":\"/sandbox/development/claude/$WORKDIR_BASENAME\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]"
+EXTRA_MOUNTS=""
+if [ -f "$UPLOAD_YAML" ]; then
+    MOUNT_TSV="$(yq -o=tsv '(.mounts // [])[] | [.source, .target]' "$UPLOAD_YAML" 2>/dev/null || true)"
+    while IFS=$'\t' read -r src tgt; do
+        [ -z "$src" ] && continue
+        [[ "$src" = /* ]] || src="$WORKDIR/$src"
+        EXTRA_MOUNTS+=",{\"type\":\"bind\",\"source\":\"$src\",\"target\":\"$tgt\",\"read_only\":false}"
+    done <<< "$MOUNT_TSV"
+fi
+_MOUNTS="[{\"type\":\"bind\",\"source\":\"$WORKDIR\",\"target\":\"/sandbox/development/claude/$WORKDIR_BASENAME\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}$EXTRA_MOUNTS]"
 DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$_MOUNTS},\"podman\":{\"mounts\":$_MOUNTS}}"
 
 # Create sandbox

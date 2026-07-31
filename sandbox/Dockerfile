@@ -107,7 +107,9 @@ RUN uv venv --python 3.14.3 --seed /sandbox/.venv && \
     printf 'export PATH="/sandbox/.venv/bin:/usr/local/bin:/sandbox/.local/bin:/usr/bin:/bin"\nexport VIRTUAL_ENV="/sandbox/.venv"\nexport UV_PYTHON_INSTALL_DIR="/sandbox/.uv/python"\nexport PS1="\\u@\\h:\\w\\$ "\n' \
         > /sandbox/.bashrc && \
     printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > /sandbox/.profile && \
-    chown -R sandbox:sandbox /sandbox/    
+    chown -R sandbox:sandbox /sandbox/ && \
+    mkdir -p /sandbox/development/claude && \
+    chown sandbox:sandbox /sandbox/development/claude /sandbox/development
 
 COPY install-tools.sh /sandbox/install-tools.sh
 RUN /sandbox/install-tools.sh
