@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ -f /sandbox/pre-entrypoint.sh ]; then
+    bash /sandbox/pre-entrypoint.sh
+fi
+
+mkdir -p /sandbox/logs
+
 unset NODE_USE_ENV_PROXY
 
 # Change to Workingdir
@@ -79,5 +85,9 @@ subprocess.run(["qmd", "embed", "--max-batch-mb", "5"])
 EOF
 fi
 
+# Virtual GTK GUI
+Xvfb :99 -screen 0 1024x768x24 -ac +extension GLX +render -noreset > /sandbox/logs/xvfb.log 2>&1 &
+
+git config --global --add safe.directory /sandbox/development/claude
 
 exec "$@"

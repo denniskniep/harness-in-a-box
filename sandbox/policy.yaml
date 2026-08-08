@@ -19,10 +19,6 @@ filesystem_policy:
 landlock:
   compatibility: best_effort
 
-process:
-  run_as_user: sandbox
-  run_as_group: sandbox
-
 # --- Network policies (queried per-CONNECT request) ---
 # Each named policy maps a set of allowed (binary, endpoint) pairs.
 # Binary identity is resolved via /proc/net/tcp inode lookup + /proc/{pid}/exe.
@@ -39,19 +35,20 @@ network_policies:
         access: full
     binaries:
       - path: /sandbox/.local/bin/claude
+      - path: /usr/lib/node_modules/@alibaba-group/open-code-review/node_modules/@alibaba-group/ocr-linux-x64/bin/opencodereview
+      - path: /sandbox/.uv/python/cpython-3.14.3-linux-x86_64-gnu/bin/python3.14
 
   claude_to_litefuse:
-    name: claude-code
+    name: claude-code-to-litefuse
     endpoints:
       - host: host.docker.internal
         port: 3000
         protocol: rest
         enforcement: enforce
-        access: full
-        #rules:
-        #  - allow:
-        #      method: POST
-        #      path: "/api/public/otel/v1/traces"
+        rules:
+          - allow:
+              method: POST
+              path: "/api/public/otel/v1/traces"
     binaries:
       - path: /sandbox/.uv/python/cpython-3.14.3-linux-x86_64-gnu/bin/python3.14
 
@@ -65,6 +62,21 @@ network_policies:
         access: full
     binaries:
       - path: /usr/bin/node
+
+  ntfy:
+    name: ntfy
+    endpoints:
+      - host: host.docker.internal
+        port: 3033
+        protocol: rest
+        enforcement: enforce        
+        rules:
+          - allow:
+              method: POST
+              path: "/notifyPendingInput"
+    binaries:
+      - path: /usr/bin/curl
+
 
 # --- Network Middlewares ---
 # Supervisor middleware can inspect, deny, or replace admitted HTTP request bodies before provider credentials are injected.

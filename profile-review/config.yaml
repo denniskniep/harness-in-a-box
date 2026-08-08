@@ -1,0 +1,4 @@
+upload:
+  - source: pr-agent-config.toml
+    target:  /sandbox/pr-agent-config.toml
+    replaceEnvVars: true

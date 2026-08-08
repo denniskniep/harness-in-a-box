@@ -1,0 +1,11 @@
+[config]
+model="anthropic/claude-sonnet-5"
+git_provider="azure"
+enable_custom_labels = false
+
+[azure_devops]
+# org = "Use-Env-Var" --> AZURE_DEVOPS__ORG
+# pat = "Use-Env-Var" --> AZURE_DEVOPS__PAT
+
+#[skills]
+#enabled = true

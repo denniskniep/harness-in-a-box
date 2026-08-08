@@ -15,6 +15,10 @@ WORKDIR /sandbox
 # dnsutils: dig, nslookup
 # Python is managed entirely by uv (see devtools stage).
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        wget \
+        curl \
+        git \
+        build-essential \
         acl \
         ca-certificates \
         curl \
@@ -30,11 +34,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         traceroute \
         jq \
         vim \
+        iputils-ping \
+        passwd \
+        build-essential \
+        pkg-config \
+        libgtk-3-dev  \
+        libwebkit2gtk-4.1-dev \
+        xvfb \
+        libnss3 \
+        libnspr4 \
+        libatk1.0-0 \
+        libatk-bridge2.0-0 \
+        libcups2 \
+        libdrm2 \
+        libxkbcommon0 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxfixes3 \
+        libxrandr2 \
+        libgbm1 \
+        libpango-1.0-0 \
+        libcairo2 \
+        libatspi2.0-0 \
+        libwayland-client0 \
+        ca-certificates \
+        fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
-# Create supervisor and sandbox users/groups
-RUN groupadd -r  supervisor && useradd -r -g supervisor -s /usr/sbin/nologin supervisor && \
-    groupadd -r -g 998 sandbox && useradd -r -u 998 -g sandbox -d /sandbox -s /bin/bash sandbox
+# Create supervisor users/groups
+RUN groupadd -r  supervisor && useradd -r -g supervisor -s /usr/sbin/nologin supervisor 
 
 # Developer tools
 FROM system AS devtools
@@ -92,27 +120,32 @@ FROM devtools AS final
 ENV PATH="/sandbox/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
     VIRTUAL_ENV="/sandbox/.venv"
 
-# Set up sandbox user home directory
+RUN /usr/sbin/usermod -d /sandbox/ ubuntu && cp -aT /home/ubuntu /sandbox
+
 # Create a writable venv using uv-managed Python 3.14.3.
 # Sandbox users can `uv pip install` (or `pip install`) into
 # this venv without touching the base image layer.
 RUN uv venv --python 3.14.3 --seed /sandbox/.venv && \
     uv pip install --python /sandbox/.venv/bin/python cloudpickle && \
     uv cache clean && \
-    chown -R sandbox:sandbox /sandbox/.venv && \
+    chown -R 1000:1000 /sandbox/.venv && \
     # Minimal shell init files so interactive and non-interactive shells
     # get a sane PATH and prompt.  Without these, bash sources nothing
     # under /sandbox and tools like VS Code Remote-SSH may mis-detect
     # the platform.
     printf 'export PATH="/sandbox/.venv/bin:/usr/local/bin:/sandbox/.local/bin:/usr/bin:/bin"\nexport VIRTUAL_ENV="/sandbox/.venv"\nexport UV_PYTHON_INSTALL_DIR="/sandbox/.uv/python"\nexport PS1="\\u@\\h:\\w\\$ "\n' \
         > /sandbox/.bashrc && \
-    printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > /sandbox/.profile && \
-    chown -R sandbox:sandbox /sandbox/    
+    printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > /sandbox/.profile   
 
 COPY install-tools.sh /sandbox/install-tools.sh
 RUN /sandbox/install-tools.sh
 
-USER sandbox
+COPY yolo.sh /sandbox/yolo.sh
+RUN ln -s /sandbox/yolo.sh /usr/local/bin/yolo
+
+RUN chown -R 1000:1000 /sandbox/ 
+USER 1000
+
 COPY install-skills.sh /sandbox/install-skills.sh
 RUN /sandbox/install-skills.sh
 COPY entrypoint.sh /sandbox/entrypoint.sh

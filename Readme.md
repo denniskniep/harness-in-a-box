@@ -133,6 +133,12 @@ Using ponytail - think like the laziest senior dev (https://github.com/DietrichG
 - test [serena](https://github.com/oraios/serena) vs. [JetBrains MCP](https://www.jetbrains.com/help/idea/mcp-server.html)
 - test [codegraph](https://github.com/colbymchenry/codegraph)
 
+### Review
+
+```
+ pr-agent --pr_url <pr-url> review
+```
+
 ### Observability
 
 Using Litefuse for Observability: http://localhost:3000/project/1/traces
@@ -184,6 +190,31 @@ https://docs.nvidia.com/openshell/latest/reference/gateway-config
 ```
 [openshell.drivers.docker]
 enable_bind_mounts = true
+```
+
+restart openshell
+
+```
+systemctl --user restart openshell-gateway
+```
+
+### Use VM Driver
+
+https://docs.nvidia.com/openshell/latest/reference/sandbox-compute-drivers#microvm-driver
+
+Configure `~/.config/openshell/gateway.toml`
+https://docs.nvidia.com/openshell/latest/reference/gateway-config
+
+```
+[openshell.gateway]
+compute_drivers = ["vm"]
+log_level = "debug"
+
+[openshell.drivers.vm]
+mem_mib = 4096
+vcpus = 2
+default_image = "ghcr.io/nvidia/openshell-community/sandboxes/base:fffb6b2"
+bootstrap_image = "ghcr.io/nvidia/openshell-community/sandboxes/base:fffb6b2"
 ```
 
 restart openshell

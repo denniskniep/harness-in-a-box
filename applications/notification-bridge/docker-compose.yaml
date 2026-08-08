@@ -1,0 +1,10 @@
+name: notification-bridge
+
+services:
+  notification-bridge:
+    build: .
+    ports:
+      - "3033:3033"
+    environment:
+      PORT: 3033
+      NTFY_URL: ${NTFY_URL}

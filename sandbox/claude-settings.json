@@ -42,9 +42,24 @@
         ]
     },
     "hooks": {
+        "PreToolUse": [
+            {
+                "matcher": "AskUserQuestion",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "curl -s -X POST http://host.docker.internal:3033/notifyPendingInput"
+                    }
+                ]
+            }
+        ],
         "Stop": [
             {
                 "hooks": [
+                    {
+                        "type": "command",
+                        "command": "curl -s -X POST http://host.docker.internal:3033/notifyPendingInput"
+                    },
                     {
                         "type": "command",
                         "command": "python3 /sandbox/.claude/hooks/litefuse_hook.py"

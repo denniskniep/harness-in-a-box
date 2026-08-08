@@ -26,6 +26,7 @@ A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](http
 | `claude.sh` | Main launcher — see steps above |
 | `.secrets.env` / `.env` | Personal credentials / sandbox env vars (gitignored) |
 | `.sandbox/config.yaml` | Files/URLs to upload into the sandbox |
+| `.sandbox/policy.yaml` (optional) | Workdir-supplied `network_policies` merged into `sandbox/policy.yaml`'s at startup; workdir keys win on collision |
 | `.wiki/wiki.json` | Doc sources to scrape into `.wiki/` before sandbox start |
 | `applications/firecrawl/`, `applications/litefuse/` | docker-compose stacks for web search and observability, started alongside the sandbox |
 | `wiki/` | Scraper tool (`wiki.sh`, `scrape.py`, `scrapers/*.py`) that populates `.wiki/` from `.wiki/wiki.json` |
