@@ -2,7 +2,7 @@
 
 Runs batteries included ai agent inside an openshell sandbox.
 
-A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](https://docs.nvidia.com/openshell/) sandbox — an isolated Docker container with a restricted filesystem and network. The host working directory is bind-mounted into the container so Claude Code can operate on it without exposing the rest of the host. It also brings up companion services (Firecrawl for web search, Litefuse for observability), scrapes reference docs into a local QMD search index, and bundles GSD/superpowers/ponytail plugins.
+A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](https://docs.nvidia.com/openshell/) sandbox — an isolated Docker container with a restricted filesystem and network. The host working directory is bind-mounted into the container so Claude Code can operate on it without exposing the rest of the host. It also brings up companion services (Litefuse for observability via the `litefuse` profile, Firecrawl for web search via the `firecrawl` profile), scrapes reference docs into a local QMD search index, and bundles GSD/ponytail/superpowers plugins
 
 ## Sandbox
 
@@ -24,7 +24,7 @@ There are batteries included:
 
 ### Download content as markdown
 
-If the workdir contains a `.wiki/wiki.json` file, then before entering the sandbox it will download via `wiki/scrape.py` the defined content.
+Requires the `wiki` profile (`--wiki` / `profiles: [wiki]`). If the workdir contains a `.wiki/wiki.json` file, then before entering the sandbox it will download via `profile-020-wiki/wiki/scrape.py` the defined content. Entries using the `firecrawl_crawl` scraper also need the `firecrawl` profile active.
 
 ```
 [
@@ -71,7 +71,7 @@ qmd doctor
 
 ### internet search
 
-Starting https://github.com/firecrawl/firecrawl as docker-compose before sandbox startup
+Requires the `firecrawl` profile (`--firecrawl` / `profiles: [firecrawl]`). Starts https://github.com/firecrawl/firecrawl as docker-compose before sandbox startup
 
 UI: "http://localhost:3001 (https://github.com/obeone/firecrawl-ui)
 API: "http://localhost:3002
@@ -80,23 +80,9 @@ API: "http://localhost:3002
 
 - openshell middleware to prevent data leaks via firecrawl query string / tool parameter -> https://github.com/data-privacy-stack/presidio
 
-### upload files into sandbox
-
-If the workdir contains a `.sandbox/config.yaml` file, then specified files will be uploaded into sandbox
-
-```
-upload:
-  - source: "https://github.com/envoyproxy/envoy/releases/download/v1.38.3/envoy-1.38.3-linux-x86_64"
-    target: /sandbox/upload-test/envoy-1.38.3-linux-x86_64
-  - source: /etc/hosts
-    target: /sandbox/upload-test/hosts
-  - source: Readme.md
-    target: /sandbox/upload-test/Readme.md
-```
-
 ### Spec driven development
 
-Using [GSD](https://github.com/open-gsd/gsd-core) in combination with [superpowers](https://github.com/obra/superpowers).
+Using [GSD](https://github.com/open-gsd/gsd-core) (bundled via `profile-006-gsd`, always baked into the sandbox image) in combination with [superpowers](https://github.com/obra/superpowers) (requires the `superpowers` profile: `--superpowers` / `profiles: [superpowers]`).
 
 1. GSD slices Epics into a plan with finegranular tasks-> Specs are written to disk
 2. Superpowers implements tasks by follwing tdd and development best practices
@@ -141,7 +127,9 @@ Using ponytail - think like the laziest senior dev (https://github.com/DietrichG
 
 ### Observability
 
-Using Litefuse for Observability: http://localhost:3000/project/1/traces
+Requires the `litefuse` profile (`--litefuse` / `profiles: [litefuse]`). Starts https://github.com/litefuse/litefuse as docker-compose before sandbox startup, and wires up a Stop/SessionEnd hook that reports traces to it.
+
+UI: http://localhost:3000/project/1/traces
 
 - Username: user@example.com
 - Password: password
@@ -171,6 +159,79 @@ Using Litefuse for Observability: http://localhost:3000/project/1/traces
 **todo:**
 
 - https://github.com/snarktank/ralph
+
+## Profiles
+
+A profile is an optional, named bundle of sandbox customizations that lives in this repo as a `profile-<NNN>-<name>/` directory (e.g. `profile-010-go/`, `profile-030-javascript/`, `profile-040-review/`). The `<NNN>` prefix only controls the on-disk/build order (see below) and carries no meaning of its own — profiles are triggered and configured by `<name>` alone. Profiles let you extend the base sandbox with per-language or per-workflow tooling, credentials, network access, and uploads without touching the base config.
+
+### Triggering a profile
+
+A profile is activated by either:
+
+1. Passing `--<name>` as an arg to `claude.sh`, e.g. `claude.sh --go --review`
+2. Listing it under `profiles:` in the workdir's `.sandbox/config.yaml`:
+
+   ```yaml
+   profiles:
+     - go
+     - javascript
+   ```
+
+The final set of active profiles is the **union** of both sources — profiles don't need to be passed as CLI args if the workdir config already requests them, and vice versa.
+
+### Defining a new profile
+
+Create a `profile-<NNN>-<name>/` directory in this repo, where `<NNN>` is a number that orders it among other profiles (e.g. `profile-025-foo` to slot it between `profile-020-...` and `profile-030-...`) — it plays no role in triggering or configuring the profile, which is always done by `<name>` alone. Every file in it is optional; include only what the profile needs. `profile-000-begin` and `profile-999-end` are reserved, always-on bookend profiles (never gated behind a flag, and no other profile may use number 999 or higher) — `begin` supplies the base image and every base host-side file (`.secrets.env`, `.env`, `policy.yaml`, `claude-settings.json`), `end` finalizes the image after every other profile is layered on:
+
+| File                                      | Effect                                                                                                                                                                                                                                       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.secrets.env`                            | Extra lines merged into the base `profile-000-begin/.secrets.env`, each becoming a `--credential` for `openshell provider create` (gitignored — for private credentials)                                                                     |
+| `.env`                                    | Extra lines merged into the base `profile-000-begin/.env`, each becoming a `--env` for `openshell sandbox create` (gitignored — for private paths/URLs)                                                                                      |
+| `env`                                     | Same effect as `.env`, but **not** gitignored — for general-purpose values safe to commit and share publicly                                                                                                                                 |
+| `policy.yaml`                             | Its `network_policies` key is merged into the base `profile-000-begin/policy.yaml`'s `network_policies` (profile keys win on name collision)                                                                                                 |
+| `config.yaml`                             | `upload:` entries (same format as the workdir's, see below), merged in, plus an optional `profiles:` list of other profiles this one depends on (activated automatically, added before this profile so its own files still win on collision) |
+| `Dockerfile`                              | Layered onto the sandbox image to install profile-specific tooling                                                                                                                                                                           |
+| `applications/<app>/docker-compose*.y*ml` | A docker-compose app bundled with the profile (e.g. `profile-010-firecrawl/applications/firecrawl/`)                                                                                                                                         |
+| `pre-claude.sh`                           | If the profile is activated, executed on the **host** (not in the sandbox) near the start of `claude.sh`, before secrets/env/image-build/upload setup                                                                                        |
+| `pre-entrypoint.sh`                       | If the profile is activated, executed before the main entrypoint command                                                                                                                                                                     |
+
+A profile's `Dockerfile`, if present, is **always** applied when building the image — regardless of whether the profile is activated for that run — so the image stays deterministic and independent of invocation args. All `profile-*/Dockerfile`s found in the repo are applied in ascending `<NNN>` order, starting from `profile-000-begin` (built straight from its own `FROM` line, since there's no prior layer) and ending with `profile-999-end` (which disables every baked-in plugin so profiles must explicitly re-enable their own at container start); every other Dockerfile in between has its own `FROM` line ignored and rewritten to chain onto the previous layer. Each layer is tagged `openshell-sandbox-<name>`. The workdir's own `.sandbox/Dockerfile` (see below), if present, is folded into this exact same ordered chain as `profile-998-workdir` — always sorted right before `profile-999-end`, tagged with the workdir's hash instead of a plain name so concurrent runs against different workdirs never race on the same tag.
+
+Any `docker-compose*.y*ml` under a profile's `applications/<app>/` folder starts automatically (via `up -d`, skipped if already running) when that profile is activated — before any `pre-claude.sh` scripts run, so they can rely on it already being up — and `--down` always stops every profile's compose app found on disk, regardless of which profiles are passed as flags to `--down`.
+
+A profile's `pre-claude.sh` and `pre-entrypoint.sh` only run when that profile is actually activated for the run. If multiple activated profiles provide one, they run in ascending `<NNN>` order; the workdir's own `.sandbox/pre-claude.sh` / `.sandbox/pre-entrypoint.sh` (see below), if present, always runs last.
+
+## `.sandbox` folder
+
+An optional folder inside the **workdir** you run `claude.sh` from (not this repo) that lets you customize the sandbox for that specific project, without needing a profile.
+
+It's the exact same mechanism as a `profile-<NNN>-<name>/` directory (same files, same effects — see the table above) — `.sandbox/` is just treated as an implicit profile named `workdir`, always active and sorted right before `end`.
+
+### Scaffolding one with `--init`
+
+```bash
+claude.sh --init
+```
+
+Creates `.sandbox/` in the current workdir (if missing) and writes one example of every file a profile can supply — `.secrets.env`, `.env`, `env`, `policy.yaml`, `config.yaml`, `claude-settings.json`, `pre-claude.sh`, `pre-entrypoint.sh`, `Dockerfile` — skipped for `applications/`, since a compose app needs real content to do anything. Each example is inert (comments/no-op content showing the syntax; nothing that changes sandbox behavior) and only written if the file doesn't already exist, so re-running `--init` later (e.g. after a new file type is added) never clobbers your customizations. It also creates a starter `.gitignore` (if missing) covering the caches/artifacts these files produce (`.wiki/.cache/`, `.firecrawl`, `.sandbox/.cache`, `.pr`).
+
+Edit whichever files you actually need and delete the rest, or leave the inert ones in place.
+
+### upload files into sandbox
+
+If the workdir contains a `.sandbox/config.yaml` file, then specified files will be uploaded into sandbox
+
+```yaml
+upload:
+  - source: "https://github.com/envoyproxy/envoy/releases/download/v1.38.3/envoy-1.38.3-linux-x86_64"
+    target: /sandbox/upload-test/envoy-1.38.3-linux-x86_64
+  - source: /etc/hosts
+    target: /sandbox/upload-test/hosts
+  - source: Readme.md
+    target: /sandbox/upload-test/Readme.md
+```
+
+`source` may be a local path (resolved relative to the workdir if not absolute) or an `https?://` URL, which is downloaded once and cached under `.sandbox/.cache`. An upload entry may also set `replaceEnvVars: true` to substitute `$VAR` placeholders in its content from the gathered `.env` files before upload.
 
 ## Prerequisite
 
@@ -223,28 +284,15 @@ restart openshell
 systemctl --user restart openshell-gateway
 ```
 
-### File Permissions
+### Create files with personal secrets and sandbox env vars
 
-The current directory is bind-mounted directly into the sandbox (no user-namespace
-remap), and the sandbox always runs as a fixed `sandbox` user (UID/GID 998) that
-won't match your host user. That means every file/dir under the workdir needs
-world-rw(x) bits for both sides to read/write it
+`.secrets.env` and `.env` files are gitignored — they hold real credentials/URLs and are never part of the public repo, but the sandbox won't start without them. Every directory that needs one ships a companion `.secrets.env.md` / `.env.md` (committed, not gitignored) listing the variable names to set, without values:
 
-### Create file with personal secrets
+- `profile-000-begin/.secrets.env.md` / `.env.md` — base vars required for every run
+- `profile-<NNN>-<name>/.secrets.env.md` / `.env.md` — extra vars required only when that profile is active
+- `.sandbox/.secrets.env.md` / `.env.md` — optional, workdir-specific overrides
 
-Create a `.secrets.env` file in this repository (gitignored by default). Each line becomes a `--credential` passed to `openshell provider create`:
-
-```
-ANTHROPIC_AUTH_TOKEN=<token>
-```
-
-### Create file with sandbox env vars
-
-Create a `.env` file in this repository (gitignored by default). Each line becomes a `--env` passed to `openshell sandbox create`:
-
-```
-ANTHROPIC_BASE_URL=<url>
-```
+Copy each `.md`'s variable list into a same-named file without the `.md` suffix (e.g. `profile-000-begin/.secrets.env.md` → `profile-000-begin/.secrets.env`) and fill in real values. Each line becomes a `--credential` (`.secrets.env`) or `--env` (`.env`) passed to `openshell provider create` / `openshell sandbox create`.
 
 ## Running the sandbox
 
@@ -268,34 +316,11 @@ https://github.com/NVIDIA/OpenShell/blob/main/providers/claude-code.yaml
 Reference for `Dockerfile`
 https://github.com/NVIDIA/OpenShell-Community/tree/main/sandboxes/base
 
-## Sandbox
-
-The sandbox image is located in `sandbox/` path.
-It is derived from [here](https://github.com/NVIDIA/OpenShell-Community/tree/main/sandboxes/base)
-
-### What's Included
-
-| Category         | Tools                                                            |
-| ---------------- | ---------------------------------------------------------------- |
-| OS               | Ubuntu 24.04                                                     |
-| Languages        | `python3` (3.14.3), `node` (22.22.1)                             |
-| Package managers | `npm` (11.11.0), `uv` (0.10.8), `pip`                            |
-| Coding agents    | `claude`                                                         |
-| Developer        | `git`, `vim`, `nano`                                             |
-| Networking       | `ping`, `dig`, `nslookup`, `nc`, `traceroute`, `netstat`, `curl` |
-
-### Extra Content
-
-1. All Skills from `sandbox/skills` are copied into sandbox
-2. All Agents from `sandbox/agents` are copied into sandbox
-3. execute what is listed here `sandbox/install-skills.sh` as sandbox user
-4. execute what is listed here `sandbox/install-tools.sh` as root user
-
 ### Multi-Instances
 
 You can start multiple instances.
 Instances of same workdir share Claudes project memory
-Applications like firecrawl and litefuse are started together with the first sandbox instance
+Profile-bundled applications (litefuse when the `litefuse` profile is active, firecrawl when the `firecrawl` profile is active, etc.) are started together with the first sandbox instance
 
 They need to be explicitly stopped with `--down`
 
@@ -305,7 +330,7 @@ They need to be explicitly stopped with `--down`
 openshell term
 ```
 
-## Troubleshoot blockings
+## Troubleshoot network blockings
 
 You can generate policies out of blocked traffic
 

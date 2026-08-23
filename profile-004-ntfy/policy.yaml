@@ -1,0 +1,14 @@
+network_policies:
+  ntfy:
+    name: ntfy
+    endpoints:
+      - host: host.docker.internal
+        port: 3033
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: "/notifyPendingInput"
+    binaries:
+      - path: /usr/bin/curl

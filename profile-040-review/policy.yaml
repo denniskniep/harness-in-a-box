@@ -1,0 +1,27 @@
+network_policies:
+  claude_to_azdo:
+    name: claude-code-to-azdo
+    endpoints:
+      - host: dev.azure.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+      - host: $ORGANIZATION.visualstudio.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+    binaries:
+      - path: /sandbox/.uv/python/cpython-3.14.3-linux-x86_64-gnu/bin/python3.14
+
+  ocr_to_llm:
+    name: open-code-review-to-llm
+    endpoints:
+      - host: $ANTHROPIC_HOSTNAME
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+    binaries:
+      - path: /usr/lib/node_modules/@alibaba-group/open-code-review/node_modules/@alibaba-group/ocr-linux-x64/bin/opencodereview

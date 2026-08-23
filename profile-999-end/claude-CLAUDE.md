@@ -1,0 +1,3 @@
+## Documentation
+
+**knowledge gathering**: Delegating to the `knowledge-search-web` subagent (see its description for exact trigger conditions) — it starts with a local wiki search via `knowledge-search-local` when that agent type is available, then falls back to a live web search. Do NOT rely on training-data knowledge alone, and do NOT answer a question which requires external knowledge yourself without delegating first. Invoke it via the `Agent` tool with `subagent_type: "knowledge-search-web"`. Since it has no memory of this conversation, brief it with a self-contained prompt naming the exact library/tool/topic and question.

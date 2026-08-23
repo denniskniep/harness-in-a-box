@@ -1,0 +1,27 @@
+network_policies:
+  golang_dependencies:
+    name: Golang dependencies
+    endpoints:
+      - host: proxy.golang.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+      - host: sum.golang.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+      - host: storage.googleapis.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: "/proxy-golang-org-prod/**"
+
+    binaries:
+      - path: /usr/local/go/bin/go

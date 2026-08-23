@@ -1,0 +1,14 @@
+network_policies:
+  claude_to_litefuse:
+    name: claude-code-to-litefuse
+    endpoints:
+      - host: host.docker.internal
+        port: 3000
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: "/api/public/otel/v1/traces"
+    binaries:
+      - path: /sandbox/.uv/python/cpython-3.14.3-linux-x86_64-gnu/bin/python3.14

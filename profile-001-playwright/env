@@ -1,0 +1,2 @@
+PLAYWRIGHT_BROWSERS_PATH=/sandbox/browsers
+DISPLAY=:99

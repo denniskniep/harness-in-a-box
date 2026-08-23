@@ -1,0 +1,2 @@
+FIRECRAWL_API_URL=http://host.docker.internal:3002
+FIRECRAWL_API_KEY=notnecessary

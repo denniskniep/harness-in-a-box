@@ -1,0 +1,25 @@
+{
+    "hooks": {
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "python3 /sandbox/.claude/hooks/litefuse_hook.py"
+                    }
+                ]
+            }
+        ],
+        "SessionEnd": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "python3 /sandbox/.claude/hooks/litefuse_hook.py",
+                        "timeout": 15
+                    }
+                ]
+            }
+        ]
+    }
+}

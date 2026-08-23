@@ -1,0 +1,19 @@
+network_policies:
+  npm_dependencies:
+    name: npm dependencies
+    endpoints:
+      - host: registry.npmjs.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+        allow_encoded_slash: true # otherwise GET https://registry.npmjs.org/@types%2freact  will fail
+      - host: www.npmjs.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+        allow_encoded_slash: true
+    binaries:
+      - path: /usr/bin/node
+      - path: /usr/bin/curl

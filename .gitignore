@@ -3,9 +3,7 @@
 .tmp.env
 .wiki/*
 !.wiki/wiki.json
-
+.wiki/.cache/
 .firecrawl
-
 .sandbox/.cache
-
 .pr

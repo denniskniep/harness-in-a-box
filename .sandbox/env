@@ -1,0 +1,4 @@
+# Same effect as .env, but NOT gitignored -- for general-purpose values safe
+# to commit and share publicly.
+#
+# MY_SHARED_SETTING=value

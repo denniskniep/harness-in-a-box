@@ -1,0 +1,11 @@
+network_policies:
+  firecrawl:
+    name: firecrawl
+    endpoints:
+      - host: host.docker.internal
+        port: 3002
+        protocol: rest
+        enforcement: enforce
+        access: full
+    binaries:
+      - path: /usr/bin/node

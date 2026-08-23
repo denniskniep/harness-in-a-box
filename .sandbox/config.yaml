@@ -1,7 +1,13 @@
-upload:
-  - source: Readme.md
-    target: /sandbox/upload-test/Readme.md
-# - source: "https://github.com/envoyproxy/envoy/releases/download/v1.38.3/envoy-1.38.3-linux-x86_64"
-#   target: /sandbox/upload-test/envoy-1.38.3-linux-x86_64
-# - source: /etc/hosts
-#   target: /sandbox/upload-test/hosts
+# Files to upload into the sandbox before it starts. `source` is a local path
+# (relative to this .sandbox/ dir unless absolute) or an http(s) URL
+# (downloaded once, cached under .sandbox/.cache/). `replaceEnvVars: true`
+# substitutes $VAR placeholders (from this dir's .env) in the uploaded file.
+#
+# upload:
+#   - source: ./my-config.toml
+#     target: /sandbox/my-config.toml
+#
+# Other profiles this workdir depends on (activated automatically):
+#
+# profiles:
+#   - wiki

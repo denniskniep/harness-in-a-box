@@ -4,20 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](https://docs.nvidia.com/openshell/) sandbox — an isolated Docker container with a restricted filesystem and network. The host working directory is bind-mounted into the container so Claude Code can operate on it without exposing the rest of the host. It also brings up companion services (Firecrawl for web search, Litefuse for observability), scrapes reference docs into a local QMD search index, and bundles GSD/superpowers/ponytail plugins. See `Readme.md` for the full feature list and setup prerequisites.
+A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](https://docs.nvidia.com/openshell/) sandbox — an isolated Docker container with a restricted filesystem and network. The host working directory is bind-mounted into the container so Claude Code can operate on it without exposing the rest of the host. It also brings up companion services (Litefuse for observability via the `litefuse` profile, Firecrawl for web search via the `firecrawl` profile), scrapes reference docs into a local QMD search index, and bundles GSD/superpowers/ponytail plugins. See `Readme.md` for the full feature list and setup prerequisites.
 
 ## Running the sandbox
 
 `claude.sh` (run from any workdir, e.g. via a `claude-sandbox` symlink):
-1. Checks required host tools (`openshell`, `docker`, `jq`, `curl`, `yq`) and that the workdir has world-rw(x) perms + a default ACL for the sandbox user (UID/GID 998)
-2. Reads `.secrets.env` → `openshell provider create --credential ...`; reads `.env` → `--env` args and `sandbox/policy.yaml` `$VAR` substitution
-3. Starts the `applications/firecrawl` and `applications/litefuse` docker-compose stacks (shared across instances, skipped if already running)
-4. Runs `wiki/wiki.sh` to scrape docs listed in `.wiki/wiki.json` into `.wiki/`
-5. Uploads files listed in `.sandbox/config.yaml` (`upload: [{source, target}]`; URLs are cached under `.sandbox/.cache`)
+1. Checks required host tools (`openshell`, `docker`, `jq`, `curl`, `yq`) and that the workdir has world-rw(x) perms + a default ACL for the sandbox user (UID/GID 998). `profile-000-begin` and `profile-999-end` are always-on reserved bookend profiles (no other profile may use number 999 or higher) — `profile-000-begin/Dockerfile` builds the base image, every `profile-*/Dockerfile` is layered on top always in ascending profile-number order (regardless of which profiles are active this run, so the image stays deterministic), ending with `profile-999-end/Dockerfile`, which runs `claude plugin disable --all` — so every profile-installed plugin (e.g. firecrawl, qmd) is baked in but inert until an activated profile's `pre-entrypoint.sh` explicitly re-enables it at container start (base always-on plugins like security-guidance/ponytail are re-enabled unconditionally in `entrypoint.sh` instead, since they aren't profile-gated). The workdir's own `.sandbox/Dockerfile`, if present, is folded into this same layering as `profile-998-workdir` — always sorted right before `profile-999-end`, so it's subject to `end`'s plugin-disable step exactly like any other profile
+2. Resolves active profiles (`--<name>` flags and the workdir's `.sandbox/config.yaml` `profiles:` list). The workdir's own `.sandbox/` dir is then appended as an implicit final profile named `workdir` — it supplies the same file set (bundled compose apps, `pre-claude.sh`, `.secrets.env`, `env`/`.env`, `policy.yaml`, `config.yaml` uploads, `claude-settings.json`, `pre-entrypoint.sh`, `Dockerfile`) as a `profile-<NNN>-<name>/` dir, added right before `end` so it overrides every CLI/config profile. Starts each active profile's bundled compose apps (any `profile-<NNN>-<name>/applications/<app>/docker-compose*.y*ml`, e.g. `profile-010-firecrawl/applications/firecrawl/`; skipped if already running), then runs each activated profile's `pre-claude.sh` on the host in that same order (e.g. `profile-020-wiki/pre-claude.sh` scrapes docs listed in `.wiki/wiki.json` into `.wiki/` — profile compose apps are started first so this can rely on them, e.g. firecrawl, already being up), ending with the workdir's own `.sandbox/pre-claude.sh` if present
+3. Reads `.secrets.env` → `openshell provider create --credential ...`; reads `.env` → `--env` args and `profile-000-begin/policy.yaml` `$VAR` substitution
+4. Merges `profile-000-begin/claude-settings.json` with each active profile's `claude-settings.json` in profile order, ending with the workdir's own `.sandbox/claude-settings.json` if present (e.g. `profile-070-litefuse`'s observability env/hooks, `profile-060-ntfy`'s notification hooks), deep-merging objects and concatenating arrays (so profile hooks add to the base set rather than replacing it, and workdir hooks are added last), then uploads the result over the image-baked `claude-settings-extra.json` for `entrypoint.sh` to merge into `~/.claude/settings.json`
+5. Uploads files listed in each active profile's `config.yaml`, including the workdir's own `.sandbox/config.yaml` (`upload: [{source, target}]`; URLs are cached under `.sandbox/.cache`; relative `source` paths resolve against the dir containing that `config.yaml`, i.e. against `.sandbox/` for the workdir's own uploads)
 6. Creates/reuses a named Docker volume (`claude-projects-<workdir>-<hash>`) to persist `.claude/projects` across runs
-7. Bind-mounts the workdir into the container at `/sandbox/development/claude`, launches the sandbox from the `sandbox/` image with `sandbox/entrypoint.sh` as init, and drops into a bash shell
+7. Bind-mounts the workdir into the container at `/sandbox/development/claude`, launches the sandbox from the fully-layered image with `profile-999-end/entrypoint.sh` as init, and drops into a bash shell
 
-`claude.sh --down` tears down this launcher's providers/sandboxes plus the firecrawl/litefuse compose stacks.
+`claude.sh --down` tears down this launcher's providers/sandboxes and every profile's bundled compose app found on disk (e.g. `profile-070-litefuse`'s observability stack, `profile-060-ntfy`'s notification-bridge — regardless of which profiles were passed as flags to `--down`).
 
 ## Architecture
 
@@ -25,23 +25,13 @@ A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](http
 |---|---|
 | `claude.sh` | Main launcher — see steps above |
 | `.secrets.env` / `.env` | Personal credentials / sandbox env vars (gitignored) |
-| `.sandbox/config.yaml` | Files/URLs to upload into the sandbox |
-| `.sandbox/policy.yaml` (optional) | Workdir-supplied `network_policies` merged into `sandbox/policy.yaml`'s at startup; workdir keys win on collision |
-| `.wiki/wiki.json` | Doc sources to scrape into `.wiki/` before sandbox start |
-| `applications/firecrawl/`, `applications/litefuse/` | docker-compose stacks for web search and observability, started alongside the sandbox |
-| `wiki/` | Scraper tool (`wiki.sh`, `scrape.py`, `scrapers/*.py`) that populates `.wiki/` from `.wiki/wiki.json` |
-| `sandbox/Dockerfile` | Sandbox image (Ubuntu 24.04, Node 22, Python 3.14, Claude CLI) |
-| `sandbox/entrypoint.sh` | Container init — merges uploaded settings, builds QMD collections from `.wiki/` and `.firecrawl/`, then execs the shell |
-| `sandbox/policy.yaml` | OpenShell network + filesystem policy |
-| `sandbox/claude-settings.json` | Claude Code settings uploaded into sandbox as `~/.claude/settings.json` |
-| `sandbox/claude-config.json` | Marks onboarding complete; uploaded as `~/.claude.json` |
-| `sandbox/claude-CLAUDE.md` | Global CLAUDE.md uploaded into the sandbox |
-| `sandbox/claude-statusline.sh` | Statusline script uploaded into the sandbox |
-| `sandbox/agents/` | Custom agents (e.g. `knowledge-search.md`) copied into the sandbox |
-| `sandbox/hooks/` | Hooks (e.g. `litefuse_hook.py`) copied into the sandbox |
-| `sandbox/skills/` | Skills bundled into the image at build time |
-| `sandbox/install-skills.sh` | Installs Claude plugins (qmd, firecrawl, superpowers, GSD, ponytail) as sandbox user at image build time |
-| `sandbox/install-tools.sh` | Installs global npm tools (qmd, firecrawl-cli) as root at image build time |
-
-## Skills
-To add a new bundled skill, create a subdirectory under `sandbox/skills/` containing a `SKILL.md` file, then rebuild the image.
+| `.sandbox/config.yaml` | Files/URLs to upload into the sandbox (relative `source` paths resolve against `.sandbox/`) |
+| `.sandbox/policy.yaml` (optional) | Workdir-supplied `network_policies` merged into `profile-000-begin/policy.yaml`'s at startup; workdir keys win on collision |
+| `.wiki/wiki.json` | Doc sources to scrape into `.wiki/` before sandbox start (requires the `wiki` profile) |
+| `profile-000-begin/` | Always-on reserved first profile (never gated behind a flag) — `Dockerfile` builds the base sandbox image (Ubuntu 24.04, Node 22, Python 3.14, Claude CLI); also supplies every host-side base file by position (it's always `${PROFILES[0]}` in `claude.sh`): `.secrets.env`/`.env`, `policy.yaml`, `claude-settings.json` |
+| `profile-999-end/` | Always-on reserved last profile (no other profile may use number 999 or higher) — `Dockerfile` finalizes the image after every other profile Dockerfile is layered on, running `claude plugin disable --all` so baked-in profile plugins start inert; also supplies `entrypoint.sh` (container init — merges uploaded settings, runs `pre-entrypoint.d/` scripts, then execs the shell), `claude-config.json` (marks onboarding complete, uploaded as `~/.claude.json`), `claude-CLAUDE.md` (global CLAUDE.md uploaded into the sandbox), `claude-statusline.sh`, `install-skills.sh` (installs Claude plugins — security-guidance, superpowers, ponytail — as sandbox user at image build time) |
+| `profile-010-firecrawl/` | Firecrawl profile (triggered by `--firecrawl`) — Dockerfile installs `firecrawl-cli` + the firecrawl plugin + the `knowledge-search-web` agent (always baked in); `applications/firecrawl/docker-compose.firecrawl.yaml` (auto-started/stopped by claude.sh's generic profile-compose-app handling, see above), `policy.yaml` (network access to the firecrawl container), and `env` (`FIRECRAWL_API_URL`/`FIRECRAWL_API_KEY`) only apply when the profile is activated |
+| `profile-006-gsd/` | GSD profile — Dockerfile installs the [GSD](https://github.com/open-gsd/gsd-core) plugin (always baked in, no runtime activation needed) |
+| `profile-020-wiki/` | Wiki/QMD profile (triggered by `--wiki`) — Dockerfile installs `@tobilu/qmd` + the qmd plugin + the `knowledge-search-local` agent (always baked in); `wiki/` (host-side scraper, moved from top-level), `pre-claude.sh` (runs `wiki/wiki.sh` on the host to scrape `.wiki/wiki.json` into `.wiki/`), `env` (cache dir, CUDA flag), and `pre-entrypoint.sh` (builds/embeds QMD collections from `.wiki/` and `.firecrawl/`) only apply when the profile is activated |
+| `profile-060-ntfy/` | ntfy notification profile (triggered by `--ntfy`) — `applications/notification-bridge/` (compose app relaying sandbox notifications to ntfy, auto-started/stopped like the firecrawl app above), `policy.yaml` (network access to the notification-bridge container), and `claude-settings.json` (the `PreToolUse`/`Stop` hooks that curl the bridge on pending input) only apply when the profile is activated |
+| `profile-070-litefuse/` | Litefuse observability profile (triggered by `--litefuse`) — Dockerfile copies `hooks/litefuse_hook.py` into the image; `applications/litefuse/docker-compose.litefuse.yaml` (auto-started/stopped like the firecrawl app above), `policy.yaml` (network access to the litefuse container), `claude-settings.json` (`LITEFUSE_*` env vars and the `Stop`/`SessionEnd` hooks that run `litefuse_hook.py`), and `env` (`CLAUDE_CODE_LITEFUSE_DEBUG`) only apply when the profile is activated |

@@ -1,0 +1,57 @@
+{
+    "$schema": "https://json.schemastore.org/claude-code-settings.json",
+    "env": {
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_TELEMETRY": "1",
+        "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "3000000",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+        "CLAUDE_SKIP_SECURITY_NOTICE": "1"
+    },
+    "model": "sonnet",
+    "theme": "dark",
+    "autoMemoryEnabled": false,
+    "permissions": {
+        "allow": [
+            "Read(/**)",
+            "Edit(/**)",
+            "Bash(grep *)",
+            "Bash(find *)",
+            "Bash(echo *)",
+            "Bash(mkdir *)",
+            "Bash(cd *)",
+            "Skill(firecrawl:firecrawl-search)",
+            "Skill(firecrawl:firecrawl-cli)",
+            "Skill(firecrawl:firecrawl-scrape)",
+            "Skill(firecrawl:firecrawl-map )",
+            "Bash(firecrawl *)",
+            "Skill(qmd:qmd)",
+            "mcp__plugin_qmd_qmd__query",
+            "mcp__plugin_qmd_qmd__get",
+            "mcp__plugin_qmd_qmd__multi_get",
+            "mcp__plugin_qmd_qmd__status",
+            "Bash(qmd *)"
+        ],
+        "deny": [
+            "WebSearch",
+            "WebFetch",
+            "Bash(curl *)",
+            "Bash(wget *)"
+        ]
+    },
+    "hooks": {
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "mkdir -p /sandbox/logs/hooks && cat > \"/sandbox/logs/hooks/$(date +%Y%m%d-%H%M%S-%N).log\""
+                    }
+                ]
+            }
+        ]
+    },
+    "statusLine": {
+        "type": "command",
+        "command": "/sandbox/.claude/statusline.sh"
+    }
+}

@@ -1,0 +1,15 @@
+# This file's `network_policies` key is merged into the base
+# profile-000-begin/policy.yaml's (this file wins on name collision). No
+# other key is read.
+#
+# network_policies:
+#   my_service:
+#     name: my-service
+#     endpoints:
+#       - host: $MY_SERVICE_HOST
+#         port: 443
+#         protocol: rest
+#         enforcement: enforce
+#         access: full
+#     binaries:
+#       - path: /usr/bin/my-cli

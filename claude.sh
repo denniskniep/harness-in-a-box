@@ -2,9 +2,20 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-FIRECRAWL_COMPOSE="$SCRIPT_DIR/applications/firecrawl/docker-compose.firecrawl.yaml"
-LITEFUSE_COMPOSE="$SCRIPT_DIR/applications/litefuse/docker-compose.litefuse.yaml"
-NOTIFICATION_BRIDGE_COMPOSE="$SCRIPT_DIR/applications/notification-bridge/docker-compose.yaml"
+
+# Any profile-<NNN>-<name>/applications/<app>/docker-compose*.y*ml is a
+# compose app bundled with that profile (e.g. profile-010-firecrawl's
+# firecrawl stack, profile-070-litefuse's observability stack,
+# profile-060-ntfy's notification-bridge stack): started automatically when
+# the profile is active, and always stopped by --down regardless of which
+# profiles are active for that invocation. No profile-specific wiring needed
+# beyond dropping the compose file in place.
+find_all_profile_compose_files() {
+    find "$SCRIPT_DIR"/profile-*/applications -mindepth 2 -maxdepth 2 -type f \( -name 'docker-compose*.yaml' -o -name 'docker-compose*.yml' \) 2>/dev/null
+}
+find_profile_compose_files() {
+    find "$1/applications" -mindepth 2 -maxdepth 2 -type f \( -name 'docker-compose*.yaml' -o -name 'docker-compose*.yml' \) 2>/dev/null
+}
 
 for cmd in openshell docker jq curl yq; do
     if ! command -v "$cmd" &>/dev/null; then
@@ -47,12 +58,140 @@ if [ "${1:-}" = "--down" ]; then
         openshell provider delete "$p"
     done
 
-    echo "Stopping firecrawl..."
-    docker compose -f "$FIRECRAWL_COMPOSE" down -v
-    echo "Stopping litefuse..."
-    docker compose -f "$LITEFUSE_COMPOSE" down -v
-    echo "Stopping notification-bridge..."
-    docker compose -f "$NOTIFICATION_BRIDGE_COMPOSE" down -v
+    while IFS= read -r compose_file; do
+        [ -z "$compose_file" ] && continue
+        echo "Stopping $(basename "$(dirname "$compose_file")")..."
+        docker compose -f "$compose_file" down -v
+    done < <(find_all_profile_compose_files)
+
+    exit 0
+fi
+
+WORKDIR="$(pwd)"
+
+# --init scaffolds a workdir's own .sandbox/ (see "`.sandbox` folder" in
+# Readme.md) with one example of every file a profile can supply (except
+# applications/, which needs a real compose app to be meaningful). Each file
+# is inert -- comments/no-op content showing the syntax, nothing that changes
+# sandbox behavior -- and only written if missing, so re-running --init never
+# clobbers customizations. Also creates a starter .gitignore if missing.
+if [ "${1:-}" = "--init" ]; then
+    SANDBOX_DIR="$WORKDIR/.sandbox"
+    mkdir -p "$SANDBOX_DIR"
+
+    create_if_missing() {
+        local path="$1"
+        if [ -e "$path" ]; then
+            echo "  exists, skipping: ${path#"$WORKDIR"/}"
+            return 1
+        fi
+        cat > "$path"
+        echo "  created: ${path#"$WORKDIR"/}"
+        return 0
+    }
+
+    create_if_missing "$SANDBOX_DIR/.secrets.env" <<'EOF' || true
+# Personal credentials for this workdir (gitignored). Each line becomes a
+# `--credential` for `openshell provider create`.
+#
+# MY_API_TOKEN=sk-...
+EOF
+
+    create_if_missing "$SANDBOX_DIR/.env" <<'EOF' || true
+# Sandbox environment variables for this workdir (gitignored). Each line
+# becomes a `--env KEY=VALUE` for the sandbox, and can fill $VAR placeholders
+# in this dir's policy.yaml/config.yaml uploads.
+#
+# MY_SERVICE_URL=https://example.internal
+EOF
+
+    create_if_missing "$SANDBOX_DIR/env" <<'EOF' || true
+# Same effect as .env, but NOT gitignored -- for general-purpose values safe
+# to commit and share publicly.
+#
+# MY_SHARED_SETTING=value
+EOF
+
+    create_if_missing "$SANDBOX_DIR/policy.yaml" <<'EOF' || true
+# This file's `network_policies` key is merged into the base
+# profile-000-begin/policy.yaml's (this file wins on name collision). No
+# other key is read.
+#
+# network_policies:
+#   my_service:
+#     name: my-service
+#     endpoints:
+#       - host: $MY_SERVICE_HOST
+#         port: 443
+#         protocol: rest
+#         enforcement: enforce
+#         access: full
+#     binaries:
+#       - path: /usr/bin/my-cli
+EOF
+
+    create_if_missing "$SANDBOX_DIR/config.yaml" <<'EOF' || true
+# Files to upload into the sandbox before it starts. `source` is a local path
+# (relative to this .sandbox/ dir unless absolute) or an http(s) URL
+# (downloaded once, cached under .sandbox/.cache/). `replaceEnvVars: true`
+# substitutes $VAR placeholders (from this dir's .env) in the uploaded file.
+#
+# upload:
+#   - source: ./my-config.toml
+#     target: /sandbox/my-config.toml
+#
+# Other profiles this workdir depends on (activated automatically):
+#
+# profiles:
+#   - wiki
+EOF
+
+    create_if_missing "$SANDBOX_DIR/claude-settings.json" <<'EOF' || true
+{
+    "$schema": "https://json.schemastore.org/claude-code-settings.json"
+}
+EOF
+
+    if create_if_missing "$SANDBOX_DIR/pre-claude.sh" <<'EOF'
+#!/usr/bin/env bash
+# Runs on the HOST (not in the sandbox), near the start of claude.sh, before
+# secrets/env/image-build/upload setup. Use for host-side prep, e.g. fetching
+# a build artifact or warming a cache.
+set -euo pipefail
+
+# curl -fsSL https://example.com/data.json -o "$(dirname "${BASH_SOURCE[0]}")/data.json"
+EOF
+    then chmod +x "$SANDBOX_DIR/pre-claude.sh"; fi
+
+    if create_if_missing "$SANDBOX_DIR/pre-entrypoint.sh" <<'EOF'
+#!/usr/bin/env bash
+# Layered onto the image and run inside the sandbox before the main shell.
+# Use to re-enable a plugin profile-999-end disabled, or other one-time
+# container-start setup.
+set -euo pipefail
+
+# /sandbox/.local/bin/claude plugin enable my-plugin
+# /sandbox/activate-skills.sh "my-skill"
+EOF
+    then chmod +x "$SANDBOX_DIR/pre-entrypoint.sh"; fi
+
+    create_if_missing "$SANDBOX_DIR/Dockerfile" <<'EOF' || true
+# Always built and layered onto the image when present (regardless of active
+# profiles), right before profile-999-end. The FROM line is rewritten to
+# chain onto the prior layer automatically -- its value here is unused.
+FROM scratch
+
+# RUN apt-get update && apt-get install -y --no-install-recommends my-package \
+#     && rm -rf /var/lib/apt/lists/*
+EOF
+
+    GITIGNORE="$WORKDIR/.gitignore"
+    touch "$GITIGNORE"
+    for line in '.wiki/.cache/' '.firecrawl' '.sandbox/.cache' '.pr'; do
+        grep -qxF "$line" "$GITIGNORE" || { echo "$line" >> "$GITIGNORE"; echo "  added to .gitignore: $line"; }
+    done
+
+    echo "Initialized $SANDBOX_DIR"
     exit 0
 fi
 
@@ -61,29 +200,117 @@ if ! docker ps &>/dev/null; then
     exit 1
 fi
 
-# Profile flags (e.g. --review) activate profile-<name>/ dirs, which extend
-# the base .secrets.env, .env, and policy.yaml (network_policies) via union.
+
+# Profile flags (e.g. --review) activate profile-<NNN>-<name>/ dirs (the
+# number is just for ordering the dirs on disk; flags/config still refer to
+# the plain <name>), which extend the base .secrets.env, .env, and
+# policy.yaml (network_policies) via union. Any profile's config.yaml (the
+# workdir's own .sandbox/config.yaml included) may also list dependency
+# profiles under a `profiles:` key -- add_profile resolves these recursively,
+# adding each dependency before the profile that declared it (so the
+# declaring profile's own files still win on overlay/collision).
+#
+# "begin" and "end" are always-on: added first and last respectively (below),
+# regardless of CLI flags. profile-000-begin/ supplies every base file
+# (.secrets.env, .env, policy.yaml, claude-settings.json) that other profiles
+# only overlay -- nothing else is hardcoded to a base path; code below just
+# treats ${PROFILES[0]} (always "begin") as the seed and merges everything
+# after it. profile-999-end/ finalizes the image (disables all baked-in
+# plugins). The workdir's own .sandbox/ dir (see below) is treated the same
+# way as "profile-998-workdir" -- always on, sorted right before end. No
+# other profile may use number 998 or higher.
 PROFILES=()
-for arg in "$@"; do
-    [ "$arg" = "--down" ] && continue
-    name="${arg#--}"
+declare -A PROFILE_DIR_OF
+declare -A PROFILE_VISITING
+add_profile() {
+    local name="$1" dir="${2:-}"
     if [[ "$name" == *[/.]* ]]; then
         echo "Error: invalid profile name '$name'" >&2
         exit 1
     fi
-    if [ ! -d "$SCRIPT_DIR/profile-$name" ]; then
-        echo "Error: unknown profile '$name' (expected directory profile-$name)" >&2
+    local existing
+    for existing in "${PROFILES[@]}"; do
+        [ "$existing" = "$name" ] && return 0
+    done
+    if [ -n "${PROFILE_VISITING[$name]:-}" ]; then
+        echo "Error: circular profile dependency involving '$name'" >&2
         exit 1
     fi
+    PROFILE_VISITING["$name"]=1
+    if [ -z "$dir" ]; then
+        local matches=("$SCRIPT_DIR"/profile-[0-9]*-"$name")
+        if [ ! -d "${matches[0]}" ]; then
+            echo "Error: unknown profile '$name' (expected directory profile-<NNN>-$name)" >&2
+            exit 1
+        fi
+        if [ "${#matches[@]}" -gt 1 ]; then
+            echo "Error: multiple directories match profile '$name': ${matches[*]}" >&2
+            exit 1
+        fi
+        dir="${matches[0]}"
+    fi
+    if [ -f "$dir/config.yaml" ]; then
+        local dep
+        while IFS= read -r dep; do
+            [ -z "$dep" ] && continue
+            add_profile "$dep"
+        done < <(yq -o=tsv '.profiles // [] | .[]' "$dir/config.yaml")
+    fi
     PROFILES+=("$name")
+    PROFILE_DIR_OF["$name"]="$dir"
+}
+
+add_profile "begin"
+
+for arg in "$@"; do
+    [ "$arg" = "--down" ] && continue
+    add_profile "${arg#--}"
 done
 
-WORKDIR="$(pwd)"
+# The workdir's own .sandbox/ dir is treated as an implicit final profile
+# named "workdir": it supplies the same file set (pre-claude.sh, .secrets.env,
+# env/.env, policy.yaml, config.yaml uploads, claude-settings.json,
+# pre-entrypoint.sh, bundled compose apps, Dockerfile) as a
+# profile-<NNN>-<name>/ dir, added right before "end" so it overrides every
+# CLI/config profile but is still subject to end's plugin-disable finalize
+# step, exactly like any other profile.
+[ -d "$WORKDIR/.sandbox" ] && add_profile "workdir" "$WORKDIR/.sandbox"
 
-SECRETS_FILE="$SCRIPT_DIR/sandbox/.secrets.env"
-WORKDIR_SECRETS_FILE="$WORKDIR/.sandbox/.secrets.env"
-ENV_FILE="$SCRIPT_DIR/sandbox/.env"
-WORKDIR_ENV_FILE="$WORKDIR/.sandbox/.env"
+add_profile "end"
+
+# Start each active profile's bundled compose apps (see find_all_profile_compose_files
+# above) before any pre-claude.sh scripts run, so a pre-claude.sh (e.g. the
+# wiki profile's scrape, which needs firecrawl reachable) can rely on them
+# already being up.
+for name in "${PROFILES[@]}"; do
+    while IFS= read -r compose_file; do
+        [ -z "$compose_file" ] && continue
+        app_name="$(basename "$(dirname "$compose_file")")"
+        if [ -n "$(docker compose -f "$compose_file" ps -q --status running)" ]; then
+            echo "$app_name already running, skipping..."
+        else
+            echo "Starting $app_name..."
+            docker compose -f "$compose_file" up -d
+        fi
+    done < <(find_profile_compose_files "${PROFILE_DIR_OF[$name]}")
+done
+
+# Optional pre-claude.sh scripts, run on the host (not in the sandbox) before
+# any other setup: each active profile may provide one
+# (profile-<NNN>-<name>/pre-claude.sh, run in profile order), and the workdir
+# may provide its own (.sandbox/pre-claude.sh, run last so it can override
+# anything a profile set up). Mirrors pre-entrypoint.sh's convention, but for
+# host-side setup (e.g. scraping docs into .wiki/) instead of in-container.
+for name in "${PROFILES[@]}"; do
+    script="${PROFILE_DIR_OF[$name]}/pre-claude.sh"
+    [ -f "$script" ] && bash "$script"
+done
+
+# ${PROFILES[0]} is always "begin" (added first, above) -- its .secrets.env
+# and .env are the base files, purely by position, checked here for a
+# friendly pre-flight error before anything else is built.
+SECRETS_FILE="${PROFILE_DIR_OF[${PROFILES[0]}]}/.secrets.env"
+ENV_FILE="${PROFILE_DIR_OF[${PROFILES[0]}]}/.env"
 INSTANCE_HASH="$(date +%s%N | sha256sum | cut -c1-6)"
 SANDBOX_NAME="${SBX_PREFIX}${WORKDIR_HASH}-${INSTANCE_HASH}"
 PROVIDER_NAME="$SANDBOX_NAME"
@@ -95,6 +322,8 @@ PROVIDER_NAME="$SANDBOX_NAME"
 PROCESSED_UPLOADS=()
 cleanup() {
     [ -n "${TMP_POLICY:-}" ] && rm -f "$TMP_POLICY"
+    [ -n "${TMP_SETTINGS:-}" ] && rm -f "$TMP_SETTINGS"
+    [ -n "${TMP_BASE_DOCKERFILE_DIR:-}" ] && rm -rf "$TMP_BASE_DOCKERFILE_DIR"
     [ -n "${PRE_ENTRYPOINT_CTX:-}" ] && rm -rf "$PRE_ENTRYPOINT_CTX"
     for f in "${PROCESSED_UPLOADS[@]}"; do rm -f "$f"; done
     #openshell sandbox delete "$SANDBOX_NAME" 2>/dev/null || true
@@ -107,11 +336,10 @@ if [ ! -f "$SECRETS_FILE" ]; then
     exit 1
 fi
 
-SECRETS_FILES=("$SECRETS_FILE")
+SECRETS_FILES=()
 for name in "${PROFILES[@]}"; do
-    SECRETS_FILES+=("$SCRIPT_DIR/profile-$name/.secrets.env")
+    SECRETS_FILES+=("${PROFILE_DIR_OF[$name]}/.secrets.env")
 done
-SECRETS_FILES+=("$WORKDIR_SECRETS_FILE")
 
 CREDENTIAL_ARGS=()
 for f in "${SECRETS_FILES[@]}"; do
@@ -133,11 +361,10 @@ if [ ! -f "$ENV_FILE" ]; then
     exit 1
 fi
 
-ENV_FILES=("$ENV_FILE")
+ENV_FILES=()
 for name in "${PROFILES[@]}"; do
-    ENV_FILES+=("$SCRIPT_DIR/profile-$name/.env")
+    ENV_FILES+=("${PROFILE_DIR_OF[$name]}/.env" "${PROFILE_DIR_OF[$name]}/env")
 done
-ENV_FILES+=("$WORKDIR_ENV_FILE")
 
 ENV_ARGS=()
 for f in "${ENV_FILES[@]}"; do
@@ -177,14 +404,16 @@ replace_env_vars() {
     done
 }
 
-# Build the final policy: base sandbox/policy.yaml, optionally merged with a
-# workdir-supplied .sandbox/policy.yaml's `network_policies` (only that
-# property is read; workdir keys win over base keys with the same name), then
-# $VAR placeholders resolved from .env in a single pass over the merged
+# Build the final policy: ${PROFILES[0]} ("begin") supplies the full base
+# policy.yaml (filesystem_policy, landlock, and its own network_policies);
+# every other active profile's policy.yaml (workdir's .sandbox/policy.yaml
+# included) then merges its `network_policies` on top (only that property is
+# read; later profiles win over earlier ones on name collision), then $VAR
+# placeholders are resolved from .env in a single pass over the merged
 # result. Written to a tmp file passed to `openshell sandbox create --policy`,
 # cleaned up via trap.
 TMP_POLICY="$(mktemp)"
-cp "$SCRIPT_DIR/sandbox/policy.yaml" "$TMP_POLICY"
+cp "${PROFILE_DIR_OF[${PROFILES[0]}]}/policy.yaml" "$TMP_POLICY"
 
 merge_network_policies() {
     local overlay_file="$1"
@@ -199,50 +428,20 @@ merge_network_policies() {
     mv "$merged" "$TMP_POLICY"
 }
 
-for name in "${PROFILES[@]}"; do
-    merge_network_policies "$SCRIPT_DIR/profile-$name/policy.yaml"
+for name in "${PROFILES[@]:1}"; do
+    merge_network_policies "${PROFILE_DIR_OF[$name]}/policy.yaml"
 done
-
-WORKDIR_POLICY_YAML="$WORKDIR/.sandbox/policy.yaml"
-merge_network_policies "$WORKDIR_POLICY_YAML"
 
 replace_env_vars "$TMP_POLICY"
 
-if [ -n "$(docker compose -f "$FIRECRAWL_COMPOSE" ps -q --status running)" ]; then
-    echo "Firecrawl already running, skipping..."
-else
-    echo "Starting firecrawl..."
-    docker compose -f "$FIRECRAWL_COMPOSE" up -d
-fi
-
-if [ -n "$(docker compose -f "$LITEFUSE_COMPOSE" ps -q --status running)" ]; then
-    echo "Litefuse already running, skipping..."
-else
-    echo "Starting litefuse..."
-    docker compose -f "$LITEFUSE_COMPOSE" up -d
-fi
-
-if [ -n "$(docker compose -f "$NOTIFICATION_BRIDGE_COMPOSE" ps -q --status running)" ]; then
-    echo "notification-bridge already running, skipping..."
-else
-    echo "Starting notification-bridge..."
-    docker compose -f "$NOTIFICATION_BRIDGE_COMPOSE" up -d
-fi
-
-
-# Scrape docs listed in .wiki/wiki.json into .wiki/
-"$SCRIPT_DIR/wiki/wiki.sh"
-
-
-# Parse `upload` lists ({source, target} pairs) from the workdir's
-# .sandbox/config.yaml and each active profile's profile-<name>/config.yaml
-# into --upload args. URL sources are downloaded into .sandbox/.cache
-# (gitignored) and reused on later runs; local sources are uploaded as-is,
-# resolved relative to the directory containing their config.yaml (the
-# profile dir for profile configs, WORKDIR for the workdir config) if not
-# absolute. An upload item may set `replaceEnvVars: true` to substitute
-# $VAR placeholders in its content from the gathered ENV_FILES before
-# upload (same substitution used for the policy file below).
+# Parse `upload` lists ({source, target} pairs) from each active profile's
+# profile-<NNN>-<name>/config.yaml (the workdir's own .sandbox/ counts as a
+# profile here too) into --upload args. URL sources are downloaded into
+# .sandbox/.cache (gitignored) and reused on later runs; local sources are
+# uploaded as-is, resolved relative to the directory containing their
+# config.yaml if not absolute. An upload item may set `replaceEnvVars: true`
+# to substitute $VAR placeholders in its content from the gathered ENV_FILES
+# before upload (same substitution used for the policy file below).
 # --no-git-ignore is passed on sandbox create so git-tracked local sources upload verbatim
 # instead of going through openshell's gitignore-aware archive transfer.
 UPLOAD_ARGS=()
@@ -284,9 +483,42 @@ collect_uploads() {
 }
 
 for name in "${PROFILES[@]}"; do
-    collect_uploads "$SCRIPT_DIR/profile-$name/config.yaml" "$SCRIPT_DIR/profile-$name"
+    collect_uploads "${PROFILE_DIR_OF[$name]}/config.yaml" "${PROFILE_DIR_OF[$name]}"
 done
-collect_uploads "$WORKDIR/.sandbox/config.yaml" "$WORKDIR"
+
+# Build the final claude-settings.json: ${PROFILES[0]} ("begin") supplies the
+# base claude-settings.json, deep-merged with every other active profile's
+# claude-settings.json (e.g. profile-060-ntfy's notification hooks; the
+# workdir's own .sandbox/claude-settings.json counts as a profile here too,
+# applied where it falls in PROFILES order -- just before "end").
+# Objects are merged key-by-key; arrays (e.g. hooks lists) are concatenated
+# rather than overwritten, so a profile's hooks add to the base set instead of
+# replacing it. Uploaded over the image-baked claude-settings-extra.json;
+# entrypoint.sh merges that into the final ~/.claude/settings.json.
+TMP_SETTINGS="$(mktemp)"
+cp "${PROFILE_DIR_OF[${PROFILES[0]}]}/claude-settings.json" "$TMP_SETTINGS"
+
+merge_claude_settings() {
+    local overlay_file="$1"
+    [ -f "$overlay_file" ] || return 0
+    local merged; merged="$(mktemp)"
+    jq -s '
+      def deepmerge($a; $b):
+        if ($a|type) == "object" and ($b|type) == "object" then
+          reduce ($b|keys_unsorted[]) as $k ($a; .[$k] = (if $a[$k] == null then $b[$k] else deepmerge($a[$k]; $b[$k]) end))
+        elif ($a|type) == "array" and ($b|type) == "array" then $a + $b
+        else $b
+        end;
+      deepmerge(.[0]; .[1])
+    ' "$TMP_SETTINGS" "$overlay_file" > "$merged"
+    mv "$merged" "$TMP_SETTINGS"
+}
+
+for name in "${PROFILES[@]:1}"; do
+    merge_claude_settings "${PROFILE_DIR_OF[$name]}/claude-settings.json"
+done
+
+UPLOAD_ARGS+=(--upload "$TMP_SETTINGS:/sandbox/claude-settings-extra.json")
 
 NO_GIT_IGNORE_ARGS=()
 [ ${#UPLOAD_ARGS[@]} -gt 0 ] && NO_GIT_IGNORE_ARGS+=(--no-git-ignore)
@@ -294,31 +526,81 @@ NO_GIT_IGNORE_ARGS=()
 # Build driver config: bind-mount the workdir + named volume for .claude/projects
 DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/claude\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]}}"
 
-# Build the base sandbox image ourselves (rather than handing --from a raw
-# Dockerfile dir) so a workdir-supplied .sandbox/Dockerfile can FROM it and
-# layer on customizations. WORKDIR_HASH keeps the overlay tag stable across
-# runs against the same workdir, same as SANDBOX_NAME/VOLUME_NAME above.
-BASE_IMAGE="openshell-sandbox-base"
-DOCKERFILE="$SCRIPT_DIR/sandbox/Dockerfile"
-echo "Building base sandbox image '$BASE_IMAGE'..."
-docker build -t "$BASE_IMAGE" -f "$DOCKERFILE" "$SCRIPT_DIR/sandbox"
+# Build every profile-*/Dockerfile in ascending profile-number order
+# (profile-<NNN>-<name>), always, regardless of which profiles (if any) were
+# activated via CLI flags for this run -- this keeps the image deterministic
+# and independent of invocation args. profile-000-begin/ always sorts first
+# (the true base OS image); the workdir's own .sandbox/Dockerfile, if
+# present, is folded in as "profile-998-workdir" so it always sorts right
+# before profile-999-end/, which always sorts last and finalizes the image by
+# disabling every plugin baked in above -- so a profile's plugin (including
+# one the workdir's own Dockerfile installs) is inert unless its
+# pre-entrypoint.sh explicitly re-enables it at container start. Every
+# Dockerfile after the first has its own FROM line discarded and rewritten to
+# chain off the previous image in the sequence; the first builds straight
+# from its own FROM line since there's no prior image yet. Each entry is
+# "<sort-key>\t<build-context-dir>\t<image-tag>"; the workdir's tag is keyed
+# by WORKDIR_HASH (not a plain name) so concurrent runs against different
+# workdirs never race on the same image tag the way shared repo-profile tags
+# safely can.
+declare -a DOCKER_LAYERS=()
+while IFS= read -r profile_dir; do
+    [[ "$profile_dir" =~ ^profile-[0-9]+-(.+)$ ]] || { echo "Error: profile dir '$profile_dir' doesn't match profile-<NNN>-<name>" >&2; exit 1; }
+    DOCKER_LAYERS+=("$profile_dir"$'\t'"$SCRIPT_DIR/$profile_dir"$'\t'"openshell-sandbox-${BASH_REMATCH[1]}")
+done < <(find "$SCRIPT_DIR" -maxdepth 1 -type d -name 'profile-*' -printf '%f\n')
+[ -d "$WORKDIR/.sandbox" ] && DOCKER_LAYERS+=("profile-998-workdir"$'\t'"$WORKDIR/.sandbox"$'\t'"openshell-sandbox-$WORKDIR_HASH")
+mapfile -t DOCKER_LAYERS < <(printf '%s\n' "${DOCKER_LAYERS[@]}" | sort)
 
-FROM_IMAGE="$BASE_IMAGE"
-WORKDIR_DOCKERFILE="$WORKDIR/.sandbox/Dockerfile"
-if [ -f "$WORKDIR_DOCKERFILE" ]; then
-    FROM_IMAGE="openshell-sandbox-$WORKDIR_HASH"
-    echo "Building workdir sandbox image '$FROM_IMAGE'..."
-    docker build -t "$FROM_IMAGE" -f "$WORKDIR_DOCKERFILE" "$WORKDIR/.sandbox/"
-    DOCKERFILE=$WORKDIR_DOCKERFILE
-fi
+CURRENT_IMAGE=""
+for entry in "${DOCKER_LAYERS[@]}"; do
+    IFS=$'\t' read -r _ profile_ctx layer_image <<< "$entry"
+    profile_dockerfile="$profile_ctx/Dockerfile"
+    [ -f "$profile_dockerfile" ] || continue
+    if [ -n "$CURRENT_IMAGE" ]; then
+        tmp_dockerfile="$(mktemp)"
+        sed "0,/^FROM /s|^FROM .*|FROM $CURRENT_IMAGE|" "$profile_dockerfile" > "$tmp_dockerfile"
+        echo "Building profile sandbox image '$layer_image' (from '$CURRENT_IMAGE')..."
+        docker build -t "$layer_image" -f "$tmp_dockerfile" "$profile_ctx"
+        rm -f "$tmp_dockerfile"
+    else
+        echo "Building base sandbox image '$layer_image'..."
+        docker build -t "$layer_image" -f "$profile_dockerfile" "$profile_ctx"
+    fi
+    CURRENT_IMAGE="$layer_image"
+done
 
-# If the workdir provides a pre-entrypoint.sh, layer one more image on top
-# that copies it in; entrypoint.sh runs it first if present.
-WORKDIR_PRE_ENTRYPOINT="$WORKDIR/.sandbox/pre-entrypoint.sh"
-if [ -f "$WORKDIR_PRE_ENTRYPOINT" ]; then
+# $CURRENT_IMAGE is now the fully-layered image (every profile, including the
+# workdir's own Dockerfile and profile-999-end's finalize step, already
+# applied above). DOCKERFILE defaults to a pass-through Dockerfile pointing
+# at it, since `openshell sandbox create --from` takes a Dockerfile path, not
+# a bare image tag.
+FROM_IMAGE="$CURRENT_IMAGE"
+TMP_BASE_DOCKERFILE_DIR="$(mktemp -d)"
+printf 'FROM %s\n' "$FROM_IMAGE" > "$TMP_BASE_DOCKERFILE_DIR/Dockerfile"
+DOCKERFILE="$TMP_BASE_DOCKERFILE_DIR/Dockerfile"
+
+# Optional pre-entrypoint.sh scripts: each active profile may provide one
+# (profile-<NNN>-<name>/pre-entrypoint.sh, run in profile order; the workdir's
+# own .sandbox/pre-entrypoint.sh counts as a profile here too, applied last so
+# it can override anything a profile set up). All are layered onto the image
+# under /sandbox/pre-entrypoint.d/ in a single build, and entrypoint.sh runs
+# them in order before the main command.
+PRE_ENTRYPOINT_SCRIPTS=()
+for name in "${PROFILES[@]}"; do
+    script="${PROFILE_DIR_OF[$name]}/pre-entrypoint.sh"
+    [ -f "$script" ] && PRE_ENTRYPOINT_SCRIPTS+=("$script")
+done
+
+if [ ${#PRE_ENTRYPOINT_SCRIPTS[@]} -gt 0 ]; then
     PRE_ENTRYPOINT_CTX="$(mktemp -d)"
-    cp "$WORKDIR_PRE_ENTRYPOINT" "$PRE_ENTRYPOINT_CTX/pre-entrypoint.sh"
-    printf 'FROM %s\nCOPY pre-entrypoint.sh /sandbox/pre-entrypoint.sh\n' "$FROM_IMAGE" > "$PRE_ENTRYPOINT_CTX/Dockerfile"
+    printf 'FROM %s\n' "$FROM_IMAGE" > "$PRE_ENTRYPOINT_CTX/Dockerfile"
+    i=0
+    for script in "${PRE_ENTRYPOINT_SCRIPTS[@]}"; do
+        i=$((i + 1))
+        dest="$(printf '%02d.sh' "$i")"
+        cp "$script" "$PRE_ENTRYPOINT_CTX/$dest"
+        printf 'COPY %s /sandbox/pre-entrypoint.d/%s\n' "$dest" "$dest" >> "$PRE_ENTRYPOINT_CTX/Dockerfile"
+    done
     FROM_IMAGE="openshell-sandbox-$WORKDIR_HASH-customized"
     echo "Building customized workdir sandbox image '$FROM_IMAGE'..."
     docker build -t "$FROM_IMAGE" -f "$PRE_ENTRYPOINT_CTX/Dockerfile" "$PRE_ENTRYPOINT_CTX"
@@ -334,13 +616,7 @@ openshell sandbox create \
     --no-keep \
     --tty \
     --gpu \
-    --env FIRECRAWL_API_URL=http://host.docker.internal:3002 \
-    --env FIRECRAWL_API_KEY=notnecessary \
     --env NODE_USE_ENV_PROXY=0 \
-    --env CLAUDE_CODE_LITEFUSE_DEBUG=true \
-    --env GOPATH=/sandbox/go \
-    --env DISPLAY=:99 \
-    --env PLAYWRIGHT_BROWSERS_PATH=/sandbox/browsers \
     "${ENV_ARGS[@]}" \
     "${UPLOAD_ARGS[@]}" \
     "${NO_GIT_IGNORE_ARGS[@]}" \
