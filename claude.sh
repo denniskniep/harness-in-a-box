@@ -144,6 +144,11 @@ EOF
 #
 # profiles:
 #   - wiki
+#
+# Set requireGPU: true if this profile needs GPU access; --gpu is passed to
+# `openshell sandbox create` if any active profile sets it.
+#
+# requireGPU: true
 EOF
 
     create_if_missing "$SANDBOX_DIR/claude-settings.json" <<'EOF' || true
@@ -486,6 +491,19 @@ for name in "${PROFILES[@]}"; do
     collect_uploads "${PROFILE_DIR_OF[$name]}/config.yaml" "${PROFILE_DIR_OF[$name]}"
 done
 
+# A profile requests a GPU-enabled sandbox by setting `requireGPU: true` in
+# its config.yaml (workdir's .sandbox/config.yaml included); --gpu is passed
+# to `openshell sandbox create` if any active profile sets it.
+GPU_ARGS=()
+for name in "${PROFILES[@]}"; do
+    cfg="${PROFILE_DIR_OF[$name]}/config.yaml"
+    [ -f "$cfg" ] || continue
+    if [ "$(yq '.requireGPU // false' "$cfg")" = "true" ]; then
+        GPU_ARGS=(--gpu)
+        break
+    fi
+done
+
 # Build the final claude-settings.json: ${PROFILES[0]} ("begin") supplies the
 # base claude-settings.json, deep-merged with every other active profile's
 # claude-settings.json (e.g. profile-060-ntfy's notification hooks; the
@@ -615,7 +633,7 @@ openshell sandbox create \
     --from "$DOCKERFILE" \
     --no-keep \
     --tty \
-    --gpu \
+    "${GPU_ARGS[@]}" \
     --env NODE_USE_ENV_PROXY=0 \
     "${ENV_ARGS[@]}" \
     "${UPLOAD_ARGS[@]}" \

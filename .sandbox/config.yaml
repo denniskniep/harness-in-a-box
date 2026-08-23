@@ -11,3 +11,8 @@
 #
 # profiles:
 #   - wiki
+#
+# Set requireGPU: true if this profile needs GPU access; --gpu is passed to
+# `openshell sandbox create` if any active profile sets it.
+#
+# requireGPU: true
