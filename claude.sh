@@ -404,7 +404,9 @@ replace_env_vars() {
             case "$key" in ''|'#'*) continue ;; esac
             local escaped_val
             escaped_val="$(printf '%s' "$val" | sed -e 's/[\\&]/\\&/g' -e 's/|/\\|/g')"
-            sed -i "s|\$$key|$escaped_val|g" "$file"
+            local tmp_sed
+            tmp_sed="$(mktemp)"
+            sed "s|\$$key|$escaped_val|g" "$file" > "$tmp_sed" && mv "$tmp_sed" "$file"
         done < "$f"
     done
 }
