@@ -141,6 +141,15 @@ EOF
 #   - source: ./my-config.toml
 #     target: /sandbox/my-config.toml
 #
+# Extra host directories/files to bind-mount into the sandbox. `source` is
+# absolute or relative to this .sandbox/ dir (same convention as `upload`
+# above). `target` is absolute, relative to /sandbox/development/, or omitted
+# (defaults to /sandbox/development/<source-folder-name>).
+#
+# mounts:
+#   - source: ../other-project
+#     target: other-project
+#
 # Other profiles this workdir depends on (activated automatically):
 #
 # profiles:
@@ -544,9 +553,51 @@ UPLOAD_ARGS+=(--upload "$TMP_SETTINGS:/sandbox/claude-settings-extra.json")
 NO_GIT_IGNORE_ARGS=()
 [ ${#UPLOAD_ARGS[@]} -gt 0 ] && NO_GIT_IGNORE_ARGS+=(--no-git-ignore)
 
-# Build driver config: bind-mount the workdir + named volume for .claude/projects.
-# Same mounts under both keys so podman works as a drop-in docker replacement.
-DRIVER_MOUNTS="[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/$PROJECT_NAME\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]"
+# Parse `mounts` lists ({source, target} pairs) from each active profile's
+# config.yaml (the workdir's own .sandbox/config.yaml counts as a profile
+# here too) into extra host bind mounts alongside the workdir bind mount
+# below. A relative `source` resolves against the directory containing that
+# config.yaml (same convention as `upload`) -- for the workdir's own
+# config.yaml, that's $WORKDIR/.sandbox, since .sandbox/ is that profile's
+# dir. `target` may be absolute (used as-is), relative (resolved under
+# /sandbox/development/), or omitted (defaults to
+# /sandbox/development/<source-folder-name>).
+EXTRA_MOUNTS_JSON=()
+collect_mounts() {
+    local yaml_file="$1" base_dir="$2"
+    [ -f "$yaml_file" ] || return 0
+    local tsv; tsv="$(yq -o=tsv '(.mounts // [])[] | [.source, (.target // "")]' "$yaml_file")"
+
+    while IFS=$'\t' read -r src tgt; do
+        [ -z "$src" ] && continue
+        [[ "$src" = /* ]] || src="$base_dir/$src"
+        if [ ! -e "$src" ]; then
+            echo "Error: mount source not found: $src" >&2
+            exit 1
+        fi
+        src="$(realpath -m "$src")"
+        if [ -z "$tgt" ]; then
+            tgt="/sandbox/development/$(basename "$src")"
+        elif [[ "$tgt" != /* ]]; then
+            tgt="/sandbox/development/$tgt"
+        fi
+        EXTRA_MOUNTS_JSON+=("$(jq -nc --arg src "$src" --arg tgt "$tgt" '{type:"bind",source:$src,target:$tgt,read_only:false}')")
+    done <<< "$tsv"
+}
+
+for name in "${PROFILES[@]}"; do
+    collect_mounts "${PROFILE_DIR_OF[$name]}/config.yaml" "${PROFILE_DIR_OF[$name]}"
+done
+
+# Build driver config: bind-mount the workdir + named volume for .claude/projects,
+# plus any extra mounts collected above. Same mounts under both keys so podman
+# works as a drop-in docker replacement.
+DRIVER_MOUNTS_ARR=(
+    "{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/$PROJECT_NAME\",\"read_only\":false}"
+    "{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}"
+    "${EXTRA_MOUNTS_JSON[@]}"
+)
+DRIVER_MOUNTS="[$(IFS=,; echo "${DRIVER_MOUNTS_ARR[*]}")]"
 DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$DRIVER_MOUNTS},\"podman\":{\"mounts\":$DRIVER_MOUNTS}}"
 
 # Build every profile-*/Dockerfile in ascending profile-number order

@@ -189,7 +189,7 @@ Create a `profile-<NNN>-<name>/` directory in this repo, where `<NNN>` is a numb
 | `.env`                                    | Extra lines merged into the base `profile-000-begin/.env`, each becoming a `--env` for `openshell sandbox create` (gitignored — for private paths/URLs)                                                                                      |
 | `env`                                     | Same effect as `.env`, but **not** gitignored — for general-purpose values safe to commit and share publicly                                                                                                                                 |
 | `policy.yaml`                             | Its `network_policies` key is merged into the base `profile-000-begin/policy.yaml`'s `network_policies` (profile keys win on name collision)                                                                                                 |
-| `config.yaml`                             | `upload:` entries (same format as the workdir's, see below), merged in, plus an optional `profiles:` list of other profiles this one depends on (activated automatically, added before this profile so its own files still win on collision) |
+| `config.yaml`                             | `upload:` and `mounts:` entries (same format as the workdir's, see below), merged in, plus an optional `profiles:` list of other profiles this one depends on (activated automatically, added before this profile so its own files still win on collision) |
 | `Dockerfile`                              | Layered onto the sandbox image to install profile-specific tooling                                                                                                                                                                           |
 | `applications/<app>/docker-compose*.y*ml` | A docker-compose app bundled with the profile (e.g. `profile-010-firecrawl/applications/firecrawl/`)                                                                                                                                         |
 | `pre-claude.sh`                           | If the profile is activated, executed on the **host** (not in the sandbox) near the start of `claude.sh`, before secrets/env/image-build/upload setup                                                                                        |
@@ -232,6 +232,21 @@ upload:
 ```
 
 `source` may be a local path (resolved relative to the workdir if not absolute) or an `https?://` URL, which is downloaded once and cached under `.sandbox/.cache`. An upload entry may also set `replaceEnvVars: true` to substitute `$VAR` placeholders in its content from the gathered `.env` files before upload.
+
+### mount host directories into sandbox
+
+A `.sandbox/config.yaml` (or a profile's `config.yaml`) may also list extra host bind mounts:
+
+```yaml
+mounts:
+  - source: /xyz/abc
+    target: /sandbox/development/abc
+  - source: ../other-project
+    target: other-project
+  - source: ../super-project
+```
+
+`source` may be absolute, or relative to the directory containing that `config.yaml` (same convention as `upload` — for the workdir's own `config.yaml`, that's `.sandbox/`). `target` may be absolute (used as-is), relative (resolved under `/sandbox/development/`), or omitted entirely — in which case the mount lands at `/sandbox/development/<source-folder-name>`.
 
 ## Prerequisite
 
