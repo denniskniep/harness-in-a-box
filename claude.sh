@@ -543,8 +543,10 @@ UPLOAD_ARGS+=(--upload "$TMP_SETTINGS:/sandbox/claude-settings-extra.json")
 NO_GIT_IGNORE_ARGS=()
 [ ${#UPLOAD_ARGS[@]} -gt 0 ] && NO_GIT_IGNORE_ARGS+=(--no-git-ignore)
 
-# Build driver config: bind-mount the workdir + named volume for .claude/projects
-DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/claude\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]}}"
+# Build driver config: bind-mount the workdir + named volume for .claude/projects.
+# Same mounts under both keys so podman works as a drop-in docker replacement.
+DRIVER_MOUNTS="[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/claude\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]"
+DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$DRIVER_MOUNTS},\"podman\":{\"mounts\":$DRIVER_MOUNTS}}"
 
 # Build every profile-*/Dockerfile in ascending profile-number order
 # (profile-<NNN>-<name>), always, regardless of which profiles (if any) were
