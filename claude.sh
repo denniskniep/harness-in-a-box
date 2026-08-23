@@ -36,8 +36,9 @@ done
 # The volume is named after the workdir only (no instance hash) so
 # .claude/projects persists across instances.
 SBX_PREFIX="sbx-"
+PROJECT_NAME="$(basename "$(pwd)")"
 WORKDIR_HASH="$(pwd | sha256sum | cut -c1-8)"
-WORKDIR_NAME="$(basename "$(pwd)")-$WORKDIR_HASH"
+WORKDIR_NAME="$PROJECT_NAME-$WORKDIR_HASH"
 VOLUME_NAME="claude-projects-$WORKDIR_NAME"
 
 if [ "${1:-}" = "--down" ]; then
@@ -545,7 +546,7 @@ NO_GIT_IGNORE_ARGS=()
 
 # Build driver config: bind-mount the workdir + named volume for .claude/projects.
 # Same mounts under both keys so podman works as a drop-in docker replacement.
-DRIVER_MOUNTS="[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/claude\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]"
+DRIVER_MOUNTS="[{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/$PROJECT_NAME\",\"read_only\":false},{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}]"
 DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$DRIVER_MOUNTS},\"podman\":{\"mounts\":$DRIVER_MOUNTS}}"
 
 # Build every profile-*/Dockerfile in ascending profile-number order
@@ -639,6 +640,7 @@ openshell sandbox create \
     --tty \
     "${GPU_ARGS[@]}" \
     --env NODE_USE_ENV_PROXY=0 \
+    --env "PROJECT_NAME=$PROJECT_NAME" \
     "${ENV_ARGS[@]}" \
     "${UPLOAD_ARGS[@]}" \
     "${NO_GIT_IGNORE_ARGS[@]}" \

@@ -4,7 +4,7 @@ set -euo pipefail
 /sandbox/.local/bin/claude plugin enable qmd
 /sandbox/activate-agents.sh "knowledge-search-local"
 
-cd /sandbox/development/claude
+cd "/sandbox/development/$PROJECT_NAME"
 
 # qmd's models were previously downloaded into the default cache location
 # (~/.cache/qmd/models). Symlink them into the new project-scoped cache dir

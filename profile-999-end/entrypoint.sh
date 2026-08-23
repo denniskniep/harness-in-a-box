@@ -18,7 +18,7 @@ mkdir -p /sandbox/logs
 unset NODE_USE_ENV_PROXY
 
 # Change to Workingdir
-cd /sandbox/development/claude
+cd "/sandbox/development/$PROJECT_NAME"
 
 # Merge host-uploaded settings into image-baked settings.
 # extra keys win (model, theme, env, etc.); image keys not in extra are preserved.
@@ -38,6 +38,6 @@ if command -v Xvfb &>/dev/null; then
     Xvfb :99 -screen 0 1024x768x24 -ac +extension GLX +render -noreset > /sandbox/logs/xvfb.log 2>&1 &
 fi
 
-git config --global --add safe.directory /sandbox/development/claude
+git config --global --add safe.directory "/sandbox/development/$PROJECT_NAME"
 
 exec "$@"
