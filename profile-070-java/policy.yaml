@@ -1,0 +1,20 @@
+network_policies:
+  maven_dependencies:
+    name: Maven dependencies
+    endpoints:
+      - host: repo.maven.apache.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+      - host: repo1.maven.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+    binaries:
+      - path: /usr/bin/curl
+      - path: /sandbox/.local/bin/mvn
+      - path: /sandbox/.local/bin/java
