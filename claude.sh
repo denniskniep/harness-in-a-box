@@ -387,6 +387,8 @@ for f in "${ENV_FILES[@]}"; do
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ "$line" =~ ^[[:space:]]*# ]] && continue
         [[ -z "${line// }" ]] && continue
+        line="${line//\$\{PROJECT_NAME\}/$PROJECT_NAME}"
+        line="${line//\$PROJECT_NAME/$PROJECT_NAME}"
         ENV_ARGS+=(--env "$line")
     done < "$f"
 done

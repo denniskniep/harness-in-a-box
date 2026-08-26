@@ -1,2 +1,2 @@
-XDG_CACHE_HOME=/sandbox/development/claude/.wiki/.cache
+XDG_CACHE_HOME=/sandbox/development/${PROJECT_NAME}/.wiki/.cache
 GGML_CUDA_NO_VMM=1
