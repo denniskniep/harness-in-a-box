@@ -140,17 +140,29 @@ def _latest_iteration_changes(base, pr_id):
     return latest, by_path
 
 
+def _format_comment(f):
+    description = f.get("description") or f.get("summary", "")
+    tag = f"[{f.get('criticality', 'Normal')}]"
+    if f.get("perspective"):
+        tag += f" · {f['perspective']}"
+    content = f"**{tag}** {description}"
+    if f.get("recommended_fix"):
+        content += f"\n\n**Recommended fix:**\n{f['recommended_fix']}"
+    if f.get("failure_scenario"):
+        content += f"\n\n**Failure scenario:** {f['failure_scenario']}"
+    return content
+
+
 def post(pr_url, review_json_path):
     pr = parse_pr_url(pr_url)
     base = _repo_base(pr)
-    findings = json.loads(Path(review_json_path).read_text())
+    parsed = json.loads(Path(review_json_path).read_text())
+    findings = parsed["findings"] if isinstance(parsed, dict) else parsed
     latest_iteration, change_map = _latest_iteration_changes(base, pr["id"])
 
     for f in findings:
         file_path = "/" + f["file"].lstrip("/")
-        content = f["summary"]
-        if f.get("failure_scenario"):
-            content += f"\n\n**Failure scenario:** {f['failure_scenario']}"
+        content = _format_comment(f)
         body = {
             "comments": [{"parentCommentId": 0, "content": content, "commentType": 1}],
             "status": 1,
@@ -187,6 +199,24 @@ def _selftest():
         assert False, "expected ValueError"
     except ValueError:
         pass
+
+    plain = [{"file": "a.py", "line": 1}]
+    wrapped = {"findings": plain, "open_questions": []}
+    assert (wrapped["findings"] if isinstance(wrapped, dict) else wrapped) == plain
+    assert (plain["findings"] if isinstance(plain, dict) else plain) == plain
+
+    comment = _format_comment({
+        "criticality": "Critical",
+        "perspective": "security",
+        "description": "Null check missing.",
+        "recommended_fix": "Add a guard clause.",
+        "failure_scenario": "Passing null crashes the handler.",
+    })
+    assert comment.startswith("**[Critical] · security** Null check missing.")
+    assert "**Recommended fix:**\nAdd a guard clause." in comment
+    assert "**Failure scenario:** Passing null crashes the handler." in comment
+    assert _format_comment({"summary": "old-style finding"}).startswith("**[Normal]** old-style finding")
+
     print("selftest ok")
 
 
