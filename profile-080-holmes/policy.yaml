@@ -1,0 +1,23 @@
+network_policies:
+  holmes_to_anthropic:
+    name: holmes-to-anthropic
+    endpoints:
+      - host: $ANTHROPIC_HOSTNAME
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+        #  fetch remote model cost map from
+      - host: raw.githubusercontent.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              path: "BerriAI/litellm/main/model_prices_and_context_window.json"
+    binaries:
+      # pipx builds holmesgpt's venv against system Python 3.12 (see
+      # Dockerfile). Verify with `readlink -f` on the venv's python after
+      # first build if apt pulls a different point release.
+      - path: /usr/bin/python3.12

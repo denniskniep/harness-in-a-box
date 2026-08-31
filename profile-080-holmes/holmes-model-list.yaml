@@ -1,0 +1,9 @@
+# model_list.yaml
+# https://holmesgpt.dev/latest/ai-providers/using-multiple-providers/#configuration
+
+claude-sonnet-5:
+  model: "anthropic/claude-sonnet-5"
+  api_base: "{{ env.ANTHROPIC_BASE_URL }}"
+  api_key: "{{ env.ANTHROPIC_AUTH_TOKEN }}"
+  extra_headers:
+    Authorization: "Bearer {{ env.ANTHROPIC_AUTH_TOKEN }}"

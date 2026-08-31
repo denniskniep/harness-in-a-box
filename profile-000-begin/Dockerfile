@@ -38,6 +38,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         passwd \
     && rm -rf /var/lib/apt/lists/*
 
+# yq (https://github.com/mikefarah/yq) -- the Go implementation, not Ubuntu's
+# apt "yq" package (a different, jq-wrapping Python tool with incompatible
+# syntax). Pinned for reproducibility.
+RUN curl -fsSL https://github.com/mikefarah/yq/releases/download/v4.53.6/yq_linux_amd64 \
+        -o /usr/local/bin/yq \
+    && chmod +x /usr/local/bin/yq
+
 # Create supervisor users/groups
 RUN groupadd -r  supervisor && useradd -r -g supervisor -s /usr/sbin/nologin supervisor 
 

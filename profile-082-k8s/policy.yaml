@@ -1,0 +1,13 @@
+network_policies:
+  holmes_to_k8s:
+    name: holmes-to-k8s
+    endpoints:
+      - host: $K8S_HOSTNAME
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+    binaries:
+      - path: /usr/bin/python3.12
+      - path: /usr/local/bin/kubectl

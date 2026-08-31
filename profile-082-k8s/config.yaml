@@ -1,0 +1,3 @@
+upload:
+  - source: .tmp/kubeconfig
+    target: /sandbox/.kube/config

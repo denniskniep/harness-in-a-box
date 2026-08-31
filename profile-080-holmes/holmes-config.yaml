@@ -1,0 +1,68 @@
+model: "claude-sonnet-5"
+toolsets:
+  internet:
+    enabled: false
+  elasticsearch/cluster:
+    enabled: false
+    config:
+      api_url: "{{ env.ELASTIC_URL }}"
+      api_key: "{{ env.ELASTIC_API_KEY }}"
+  elasticsearch/data:
+    enabled: false
+    config:
+      api_url: "{{ env.ELASTIC_URL }}"
+      api_key: "{{ env.ELASTIC_API_KEY }}"
+  crossplane/core:
+    enabled: false
+  kubernetes/kube-prometheus-stack:
+    enabled: false
+  helm/core:
+    enabled: false
+  kubernetes/core:
+    enabled: false
+  kubernetes/logs:
+    enabled: false
+  kubernetes/live-metrics:
+    enabled: false
+  kubectl-run:
+    enabled: false
+  kubernetes/krew-extras:
+    enabled: false
+  hubble/observability:
+    enabled: false
+  prometheus/metrics:
+    enabled: false
+  grafana/dashboards:
+    enabled: false
+  docker/core:
+    enabled: false
+  slab:
+    enabled: false
+  kubevela/core:
+    enabled: false
+  argocd/core:
+    enabled: false
+  openshift/core:
+    enabled: false
+  openshift/logs:
+    enabled: false
+  openshift/live-metrics:
+    enabled: false
+  openshift/security:
+    enabled: false
+  aks/node-health:
+    enabled: false
+  inspektor-gadget/node:
+    enabled: false
+  inspektor-gadget/tcpdump:
+    enabled: false
+  aks/core:
+    enabled: false
+  robusta:
+    enabled: false
+  notion:
+    enabled: false
+  opensearch/query_assist:
+    enabled: false
+  cilium/core:
+    enabled: false

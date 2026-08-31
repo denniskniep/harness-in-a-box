@@ -1,0 +1,15 @@
+network_policies:
+  holmes_to_elastic:
+    name: holmes-to-elastic
+    endpoints:
+      - host: $ELASTIC_HOST
+        port: $ELASTIC_PORT
+        protocol: rest
+        enforcement: enforce
+        access: full
+    binaries:
+      # pipx builds holmesgpt's venv against system Python 3.12 (see
+      # profile-080-holmes/Dockerfile). Verify with `readlink -f` on the
+      # venv's python after first build if apt pulls a different point
+      # release.
+      - path: /usr/bin/python3.12

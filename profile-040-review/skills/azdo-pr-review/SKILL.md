@@ -145,6 +145,14 @@ language a given PR happens to be in is incidental — don't hardcode assumption
         execution, note the limitation as an open question, and fall back to static edge-case
         analysis of the diff only (nulls, empty collections, boundary values, error paths).
         Flag changed/new lines with no coverage and missing edge-case tests visible in the diff.
+
+      This perspective is not just a coverage-number check. Regardless of what the coverage
+      command reports (even 100% line coverage), separately read the diff and judge whether
+      tests for the PR's core functionality actually exist: new/changed public functions,
+      branches, and error paths need a test that asserts real behavior, not just one that
+      executes the line. High coverage with only trivial/smoke assertions, or a changed
+      code path with zero new/updated test, is still a finding — file it under this
+      perspective regardless of the coverage tool's outcome.
    8. **Security** — run exactly `semgrep <changed-files>` over the changed files
       Search for OWASP-style findings, PLUS manual review for
       business-logic security issues static tools can't see (missing authz checks, IDOR,
