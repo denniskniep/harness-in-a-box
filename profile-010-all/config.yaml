@@ -8,5 +8,6 @@ profiles:
   - superpowers
   - review
   - go
+  - wails
   - javascript
   - java

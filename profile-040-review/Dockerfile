@@ -13,25 +13,12 @@ RUN npm install -g @alibaba-group/open-code-review
 RUN pip install "git+https://github.com/The-PR-Agent/pr-agent.git@v0.41.1"
 
 # -------------
-# semgrep (security perspective) + lizard (clean-code/complexity perspective)
-# for the azdo-pr-review skill. Both are static/source-only, so they work across
-# languages with no per-project runtime needed. The semgrep rule pack is cloned
-# at build time and metrics are disabled so `semgrep` needs zero network at
-# review time (the sandbox's runtime network policy only allowlists Azure DevOps
-# and Anthropic — see policy.yaml).
+# lizard (clean-code/complexity perspective) for the azdo-pr-review skill.
+# Static/source-only, so it works across languages with no per-project runtime
+# needed. semgrep (security perspective) comes from the semgrep profile —
+# see this dir's config.yaml.
 # -------------
-RUN pip install semgrep lizard && \
-    git clone --depth 1 https://github.com/semgrep/semgrep-rules /sandbox/.semgrep-rules && \
-    rm -rf /sandbox/.semgrep-rules/.github /sandbox/.semgrep-rules/stats /sandbox/.semgrep-rules/.pre-commit-config.yaml
-# semgrep --config <dir> recursively parses every .yml/.yaml file as a rule config and
-# hard-fails (exit 7) on the first one missing a top-level `rules:` key — .semgrepignore
-# does NOT prevent this, it only filters scan targets. .github/, stats/, and
-# .pre-commit-config.yaml are the only non-rule yaml in this repo; *.test.yaml fixtures
-# are already skipped by semgrep's own naming convention.
-# --metrics=off alone only skips metrics reporting; semgrep separately calls home for a
-# version check unless this is also disabled — both must be off for a fully offline run.
-ENV SEMGREP_SEND_METRICS=off
-ENV SEMGREP_ENABLE_VERSION_CHECK=false
+RUN pip install lizard
 
 USER 1000
 

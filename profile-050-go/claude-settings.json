@@ -1,0 +1,53 @@
+{
+    "hooks": {
+        "PostToolUse": [
+            {
+                "matcher": "Write|Edit",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/crap4go-check.sh",
+                        "timeout": 70,
+                        "statusMessage": "Running crap4go on the touched Go package..."
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/golangci-lint-check.sh",
+                        "timeout": 70,
+                        "statusMessage": "Running golangci-lint on the touched Go package..."
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/semgrep-check.sh",
+                        "timeout": 70,
+                        "statusMessage": "Running semgrep on the touched Go file..."
+                    }
+                ]
+            }
+        ],
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/gremlins-check.sh",
+                        "timeout": 280,
+                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff..."
+                    }
+                ]
+            }
+        ],
+        "SubagentStop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/gremlins-check.sh",
+                        "timeout": 280,
+                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff..."
+                    }
+                ]
+            }
+        ]
+    }
+}
