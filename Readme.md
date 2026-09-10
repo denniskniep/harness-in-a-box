@@ -20,77 +20,102 @@ More detailed list: https://docs.nvidia.com/openshell/latest/about/overview#prot
 ## Harness Customizations
 
 This is not only a sandbox environment with a vanilla claude code!
-There are batteries included:
+There are batteries included, most opt-in via a [profile](#profiles) (`--<name>` / `profiles: [<name>]`). `begin` and `end` are the always-on bookend profiles described in [Profiles](#profiles) and aren't listed here.
 
-### Download content as markdown
+| Profile | Summary |
+| --- | --- |
+| [Playwright](#playwright) | Browser automation via Playwright + Chromium, exposed as the `playwright-cli` skill. |
+| [Firecrawl](#firecrawl) | Local Firecrawl instance for web search/scrape/crawl, plus the `knowledge-search-web` agent. |
+| [Wiki](#wiki) | Scrapes doc sources into markdown and indexes them with QMD, a local GPU-accelerated search engine, plus the `knowledge-search-local` agent. |
+| [Ntfy](#ntfy) | Pushes "waiting for input" / stop notifications to an ntfy topic. |
+| [Litefuse](#litefuse) | Local Litefuse instance; traces every session for observability. |
+| [GSD](#gsd) | Spec-driven planning — slices epics into phases/tasks stored under `.planning/`. |
+| [Superpowers](#superpowers) | Spec-driven development (TDD, brainstorming, systematic debugging, ...) |
+| [All](#all) | Meta-profile: activates every other profile at once. |
+| [Default](#default) | Meta-profile: activates a sane default set (firecrawl, wiki, ntfy, superpowers). |
+| [Semgrep](#semgrep) | Installs semgrep with an offline rule pack; used by `review`, `go`, and `java`. |
+| [Review](#review) | `pr-agent` CLI + the `azdo-pr-review` skill for multi-perspective Azure DevOps PR reviews. |
+| [Go](#go) | Golang and quality gates (crap4go, golangci-lint, gosec, gremlins, semgrep) enforced on every edit. |
+| [Wails](#wails) | Installs the Wails CLI for Go+web desktop apps. |
+| [Javascript](#javascript) | npm |
+| [Java](#java) | Java and quality gates (crap4java, spotbugs+find-sec-bugs, pitest, semgrep) enforced on every edit. |
+| [Holmes](#holmes) | Installs the HolmesGPT CLI for AI-driven infrastructure investigation. |
+| [Elastic](#elastic) | Enables HolmesGPT's Elasticsearch toolsets against your cluster. |
+| [K8s](#k8s) | Mints a short-lived, read-only kubeconfig on the host for Holmes to query a real cluster. |
 
-Requires the `wiki` profile (`--wiki` / `profiles: [wiki]`). If the workdir contains a `.wiki/wiki.json` file, then before entering the sandbox it will download via `profile-020-wiki/wiki/scrape.py` the defined content. Entries using the `firecrawl_crawl` scraper also need the `firecrawl` profile active.
+### Playwright
 
-```
-[
-  {
-    "name": "openshell",
-    "description": "openshell - safe, private runtime for autonomous AI agents. It provides sandboxed execution environments",
-    "url": "https://docs.nvidia.com/openshell/latest",
-    "max-depth": 999,
-    "scraper": [
-        "firecrawl_crawl"
-    ]
-  }
-]
-```
+`profile-001-playwright`. Installs Playwright, Chromium and its runtime deps, and the `@playwright/cli`, then activates the `playwright-cli` skill so Claude can drive a real browser (navigate, click, screenshot, etc.) inside the sandbox.
 
-**Todo:**
+### Firecrawl
 
-- Try crawling this first https://llmstxt.org/ (e.g. https://www.fastht.ml/docs/llms.txt, https://docs.nvidia.com/openshell/llms.txt)
-- Convert downloaded wiki into [OKF - Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf)
-- Download npm, py, go, maven packages etc. (maybe by looking at dependency tree?!) So agent can look into framework code if necessary! ()maybe https://github.com/yamadashy/repomix)
+`profile-002-firecrawl`. Starts [Firecrawl](https://github.com/firecrawl/firecrawl) as a docker-compose app before sandbox startup and enables the `knowledge-search-web` agent for internet search.
 
-### Search Markdown
-
-An in-sandbox search engine.
-QMD combines BM25 full-text search, vector semantic search, and LLM re-ranking—all running locally
-
-Before entering the sandbox all markdown in the workdir will be indexed and vector embedded using the tool https://github.com/tobi/qmd
-
-Later it can be used for searching (incl. as skill into claude)
-
-Furthermore its GPU accelerated!
-
-Check via:
-
-```
-nvidia-smi
-```
-
-or
-
-```
-qmd doctor
-```
-
-### internet search
-
-Requires the `firecrawl` profile (`--firecrawl` / `profiles: [firecrawl]`). Starts https://github.com/firecrawl/firecrawl as docker-compose before sandbox startup
-
-UI: "http://localhost:3001 (https://github.com/obeone/firecrawl-ui)
-API: "http://localhost:3002
+UI: http://localhost:3001 ([firecrawl-ui](https://github.com/obeone/firecrawl-ui))
+API: http://localhost:3002
 
 **Todo:**
 
 - openshell middleware to prevent data leaks via firecrawl query string / tool parameter -> https://github.com/data-privacy-stack/presidio
 
-### Spec driven development
+### Wiki
 
-Using [GSD](https://github.com/open-gsd/gsd-core) (bundled via `profile-006-gsd`, always baked into the sandbox image) in combination with [superpowers](https://github.com/obra/superpowers) (requires the `superpowers` profile: `--superpowers` / `profiles: [superpowers]`).
+`profile-003-wiki`. Two things bundled together:
 
-1. GSD slices Epics into a plan with finegranular tasks-> Specs are written to disk
-2. Superpowers implements tasks by follwing tdd and development best practices
+1. **Download content as markdown.** If the workdir contains a `.wiki/wiki.json` file, then before entering the sandbox it downloads the defined content via `profile-003-wiki/wiki/scrape.py`. Entries using the `firecrawl_crawl` scraper also need the `firecrawl` profile active.
 
-#### GSD
+   ```
+   [
+     {
+       "name": "openshell",
+       "description": "openshell - safe, private runtime for autonomous AI agents. It provides sandboxed execution environments",
+       "url": "https://docs.nvidia.com/openshell/latest",
+       "max-depth": 999,
+       "scraper": [
+           "firecrawl_crawl"
+       ]
+     }
+   ]
+   ```
 
-Create Project high-level Plan: architecture, requirements, roadmap, etc.
-Everything stored in `.planning/`
+2. **Search markdown.** An in-sandbox search engine — [QMD](https://github.com/tobi/qmd) combines BM25 full-text search, vector semantic search, and LLM re-ranking, all running locally and GPU-accelerated. Before entering the sandbox, every scraped wiki collection (and `.firecrawl/`) is indexed and embedded; later it's searchable in Claude via the `knowledge-search-local` agent/skill.
+
+   Check via:
+
+   ```
+   nvidia-smi
+   ```
+
+   or
+
+   ```
+   qmd doctor
+   ```
+
+**Todo:**
+
+- Try crawling this first https://llmstxt.org/ (e.g. https://www.fastht.ml/docs/llms.txt, https://docs.nvidia.com/openshell/llms.txt)
+- Convert downloaded wiki into [OKF - Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf)
+- Download npm, py, go, maven packages etc. (maybe by looking at dependency tree?!) So agent can look into framework code if necessary! (maybe https://github.com/yamadashy/repomix)
+
+### Ntfy
+
+`profile-004-ntfy`. Starts a `notification-bridge` docker-compose app and wires up `PreToolUse:AskUserQuestion`/`Stop` hooks that curl it, so it can relay "waiting for input" events to an ntfy topic (`NTFY_URL` in `profile-004-ntfy/applications/notification-bridge/.env`).
+
+### Litefuse
+
+`profile-005-litefuse`. Starts [Litefuse](https://github.com/litefuse/litefuse) as a docker-compose app before sandbox startup, and wires up a Stop/SessionEnd hook that reports Claude Code traces to it.
+
+UI: http://localhost:3000/project/1/traces
+
+- Username: user@example.com
+- Password: password
+
+### GSD
+
+`profile-006-gsd`, Spec-driven planning using [GSD](https://github.com/open-gsd/gsd-core) — slices epics into a plan with fine-grained tasks; specs are written to disk under `.planning/`. Might pair with [Superpowers](#superpowers), which implements the tasks GSD plans.
+
+Create project high-level plan: architecture, requirements, roadmap, etc.
 
 ```
 /gsd-new-project   # greenfield project
@@ -110,59 +135,85 @@ Execute plan
 /gsd-execute-phase X
 ```
 
-### Development
+### Superpowers
 
-Using ponytail - think like the laziest senior dev (https://github.com/DietrichGebert/ponytail)
+`profile-007-superpowers`. Bundles [superpowers](https://github.com/obra/superpowers). Spec-driven development — skills for TDD, brainstorming, systematic debugging, and other development best practices.
 
-**Todo:**
+### All
+
+`profile-010-all`. Meta-profile with no files of its own beyond a `config.yaml` `profiles:` list — activates every other profile (playwright, firecrawl, wiki, ntfy, litefuse, gsd, superpowers, review, go, wails, javascript, java) in one flag.
+
+### Default
+
+`profile-011-default`. Meta-profile activating a sane everyday set: firecrawl, wiki, ntfy, superpowers.
+
+### Semgrep
+
+`profile-030-semgrep`. Installs [semgrep](https://semgrep.dev/) with the public rule pack cloned at build time, so scans need zero network at runtime. Not meant to be activated directly — it's pulled in via `config.yaml`'s `profiles:` dependency key by any profile that needs it (`review`, `go`, `java`).
+
+### Review
+
+`profile-040-review`. Installs [pr-agent](https://github.com/qodo-ai/pr-agent) and the `azdo-pr-review` skill, which runs 8 sequential review perspectives (functionality, standard, clean-code/complexity, performance, breaking-changes, observability, test-coverage, security) over an Azure DevOps PR and posts findings back as line comments only after explicit confirmation. Depends on `semgrep`.
+
+```
+pr-agent --pr_url <pr-url> review
+```
+
+### Go
+
+`profile-050-go`. Wires PostToolUse/Stop hooks that run crap4go (CRAP score), golangci-lint, gosec, gremlins (mutation testing), and semgrep against every touched Go file/package, feeding results back to Claude until clean. Also adds a `/quality-check-go` command for a full-repo sweep. Depends on `semgrep`.
+
+### Wails
+
+`profile-051-wails`. Installs the [Wails](https://wails.io/) CLI for building Go+web desktop apps.
+
+### Javascript
+
+`profile-060-javascript`. Opens network egress to `registry.npmjs.org` / `www.npmjs.com` for `node`/`curl`, so `npm install` works inside the sandbox's default-deny network policy.
+
+### Java
+
+`profile-070-java`. Java analog of [Go](#go): wires PostToolUse/Stop hooks for crap4java, spotbugs + find-sec-bugs, pitest (mutation testing), and semgrep, plus a `/quality-check-java` full-repo sweep. Depends on `semgrep`.
+
+### Holmes
+
+`profile-080-holmes`. Installs the [HolmesGPT](https://holmesgpt.dev/) CLI for AI-driven infrastructure investigation/root-cause analysis, with every toolset disabled by default until a companion profile (e.g. [Elastic](#elastic), [K8s](#k8s)) turns on the ones it needs.
+
+### Elastic
+
+`profile-081-elastic`. Flips on HolmesGPT's `elasticsearch/data` and `elasticsearch/cluster` toolsets and opens network access to your cluster. Requires `ELASTIC_HOST`/`ELASTIC_PORT`/`ELASTIC_URL` in `profile-081-elastic/.env`.
+
+### K8s
+
+`profile-082-k8s`. Before sandbox start, lets you interactively pick a kubectl context and mints a short-lived, read-only ServiceAccount token (via `setup-k8s-temp-user.sh`) for that cluster, then uploads the resulting kubeconfig into the sandbox — so Holmes (or other tools) can query a real cluster without your real kubeconfig/credentials ever entering it. Requires `K8S_ASSUMED_CLUSTERROLE` in `profile-082-k8s/.env`.
+
+### Roadmap ideas
+
+Not tied to a specific profile:
+
+**Development** — using [ponytail](https://github.com/DietrichGebert/ponytail) (always baked in, not a profile) to think like the laziest senior dev.
 
 - test [serena](https://github.com/oraios/serena) vs. [JetBrains MCP](https://www.jetbrains.com/help/idea/mcp-server.html)
 - test [codegraph](https://github.com/colbymchenry/codegraph)
 
-### Review
 
-```
- pr-agent --pr_url <pr-url> review
-```
-
-### Observability
-
-Requires the `litefuse` profile (`--litefuse` / `profiles: [litefuse]`). Starts https://github.com/litefuse/litefuse as docker-compose before sandbox startup, and wires up a Stop/SessionEnd hook that reports traces to it.
-
-UI: http://localhost:3000/project/1/traces
-
-- Username: user@example.com
-- Password: password
-
-### Compress Context
-
-**todo:**
+**Compress Context**
 
 - https://github.com/chopratejas/headroom
 - https://github.com/rtk-ai/rtk
 
-### Review
-
-**todo:**
-
-- https://github.com/cloudflare/security-audit-skill
-
-### Agent Learning
-
-**todo:**
+**Agent Learning**
 
 - https://github.com/mozilla-ai/cq
 - https://github.com/zilliztech/memsearch
 
-### Loop Engineering
-
-**todo:**
+**Loop Engineering**
 
 - https://github.com/snarktank/ralph
 
 ## Profiles
 
-A profile is an optional, named bundle of sandbox customizations that lives in this repo as a `profile-<NNN>-<name>/` directory (e.g. `profile-010-go/`, `profile-030-javascript/`, `profile-040-review/`). The `<NNN>` prefix only controls the on-disk/build order (see below) and carries no meaning of its own — profiles are triggered and configured by `<name>` alone. Profiles let you extend the base sandbox with per-language or per-workflow tooling, credentials, network access, and uploads without touching the base config.
+A profile is an optional, named bundle of sandbox customizations that lives in this repo as a `profile-<NNN>-<name>/` directory (e.g. `profile-050-go/`, `profile-060-javascript/`, `profile-040-review/`). The `<NNN>` prefix only controls the on-disk/build order (see below) and carries no meaning of its own — profiles are triggered and configured by `<name>` alone. Profiles let you extend the base sandbox with per-language or per-workflow tooling, credentials, network access, and uploads without touching the base config.
 
 ### Triggering a profile
 
@@ -191,7 +242,7 @@ Create a `profile-<NNN>-<name>/` directory in this repo, where `<NNN>` is a numb
 | `policy.yaml`                             | Its `network_policies` key is merged into the base `profile-000-begin/policy.yaml`'s `network_policies` (profile keys win on name collision)                                                                                                 |
 | `config.yaml`                             | `upload:` and `mounts:` entries (same format as the workdir's, see below), merged in, plus an optional `profiles:` list of other profiles this one depends on (activated automatically, added before this profile so its own files still win on collision) |
 | `Dockerfile`                              | Layered onto the sandbox image to install profile-specific tooling                                                                                                                                                                           |
-| `applications/<app>/docker-compose*.y*ml` | A docker-compose app bundled with the profile (e.g. `profile-010-firecrawl/applications/firecrawl/`)                                                                                                                                         |
+| `applications/<app>/docker-compose*.y*ml` | A docker-compose app bundled with the profile (e.g. `profile-002-firecrawl/applications/firecrawl/`)                                                                                                                                         |
 | `pre-claude.sh`                           | If the profile is activated, executed on the **host** (not in the sandbox) near the start of `claude.sh`, before secrets/env/image-build/upload setup                                                                                        |
 | `pre-entrypoint.sh`                       | If the profile is activated, executed before the main entrypoint command                                                                                                                                                                     |
 
