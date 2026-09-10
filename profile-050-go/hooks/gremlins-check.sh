@@ -29,14 +29,17 @@ cache_file="/tmp/gremlins-diffcache-${session_id}.txt"
 gomod="$(cd "$cwd" && go env GOMOD 2>/dev/null || true)"
 if [[ -z "$gomod" || "$gomod" == /dev/null ]]; then
     rm -f "$counter_file" "$cache_file"
-    jq -n --arg msg "gremlins: skipped — not a Go module. ($(elapsed)s)" '{systemMessage: $msg}'
+    jq -n --arg msg "gremlins: skipped — not a Go module. [root: ./] ($(elapsed)s)" '{systemMessage: $msg}'
     exit 0
 fi
 mod_root="$(dirname "$gomod")"
+mod_root_real="$(realpath -m "$mod_root")"
+mod_root_rel="$(realpath -m --relative-to="$cwd" "$mod_root_real")"
+[[ "$mod_root_rel" == "." ]] && mod_root_rel="./"
 
 if [[ -z "$(git -C "$mod_root" status --porcelain -- '*.go' 2>/dev/null)" ]]; then
     rm -f "$counter_file" "$cache_file"
-    jq -n --arg msg "gremlins: skipped — no uncommitted .go changes. ($(elapsed)s)" '{systemMessage: $msg}'
+    jq -n --arg msg "gremlins: skipped — no uncommitted .go changes. [root: $mod_root_rel] ($(elapsed)s)" '{systemMessage: $msg}'
     exit 0
 fi
 
@@ -46,7 +49,7 @@ fi
 diff_hash="$(git -C "$mod_root" diff HEAD -- '*.go' | sha256sum | cut -d' ' -f1)"
 if [[ -f "$cache_file" ]] && [[ "$(jq -r '.hash // empty' "$cache_file" 2>/dev/null)" == "$diff_hash" ]]; then
     cached_summary="$(jq -r '.summary // empty' "$cache_file")"
-    jq -n --arg msg "gremlins: skipped — diff unchanged since last analyzed run (hash ${diff_hash:0:12}). Previous result: $cached_summary" \
+    jq -n --arg msg "gremlins: skipped — diff unchanged since last analyzed run (hash ${diff_hash:0:12}). [root: $mod_root_rel] Previous result: $cached_summary" \
         '{systemMessage: $msg}'
     exit 0
 fi
@@ -59,7 +62,7 @@ timed_out="$(grep -cE '^TIMED OUT ' <<<"$gremlins_out" || true)"
 
 if [[ "$flagged" -eq 0 && "$timed_out" -eq 0 ]]; then
     rm -f "$counter_file"
-    msg="gremlins: clean — no LIVED/NOT COVERED/TIMED OUT mutants. ($(elapsed)s)"
+    msg="gremlins: clean — no LIVED/NOT COVERED/TIMED OUT mutants. [root: $mod_root_rel] ($(elapsed)s)"
     cache_result "$msg"
     jq -n --arg msg "$msg" '{systemMessage: $msg}'
     exit 0
@@ -67,7 +70,7 @@ fi
 
 if [[ "$flagged" -eq 0 ]]; then
     rm -f "$counter_file"
-    msg="gremlins: $timed_out mutant(s) TIMED OUT (not blocking) — see: $gremlins_out ($(elapsed)s)"
+    msg="gremlins: $timed_out mutant(s) TIMED OUT (not blocking) — see: $gremlins_out [root: $mod_root_rel] ($(elapsed)s)"
     cache_result "$msg"
     jq -n --arg msg "$msg" '{systemMessage: $msg}'
     exit 0
@@ -77,7 +80,7 @@ iteration="$(( $(cat "$counter_file" 2>/dev/null || echo 0) + 1 ))"
 
 if [[ "$iteration" -gt "$MAX_ITERATIONS" ]]; then
     rm -f "$counter_file"
-    msg="gremlins: iteration cap ($MAX_ITERATIONS) hit with $flagged mutant(s) still LIVED/NOT COVERED — letting stop through unresolved. ($(elapsed)s)"
+    msg="gremlins: iteration cap ($MAX_ITERATIONS) hit with $flagged mutant(s) still LIVED/NOT COVERED — letting stop through unresolved. [root: $mod_root_rel] ($(elapsed)s)"
     cache_result "$msg"
     jq -n --arg msg "$msg" '{systemMessage: $msg}'
     exit 0
@@ -89,7 +92,7 @@ reason="$(cat <<EOF
 ### gremlins unleash --diff HEAD (mutation testing, LIVED/NOT COVERED/TIMED OUT only)
 Each line is [STATUS] [MUTATOR_TYPE] at file:line:column. Only these statuses are shown (via --output-statuses lct):
 - LIVED: a mutation survived — no test failed, meaning the test doesn't actually assert on this behavior. Fix by strengthening the test.
-- NOT COVERED: no test even reaches this code — a plain coverage gap.
+- NOT COVERED: no test even reaches this code — a plain coverage gap.  Fix by adding coverage through tests.
 - TIMED OUT: the test run for this mutation timed out — usually an infinite loop caused by the mutation, or too tight a --timeout-coefficient. Not blocking, but investigate if it recurs.
 (KILLED/NOT VIABLE mutants are suppressed since they need no action.)
 $gremlins_out
@@ -100,7 +103,7 @@ assertions until none remain.
 EOF
 )"
 
-summary="gremlins: $flagged mutant(s) LIVED/NOT COVERED, $timed_out timed out — blocking iteration $iteration/$MAX_ITERATIONS. ($(elapsed)s)"
+summary="gremlins: $flagged mutant(s) LIVED/NOT COVERED, $timed_out timed out — blocking iteration $iteration/$MAX_ITERATIONS. [root: $mod_root_rel] ($(elapsed)s)"
 cache_result "$summary"
 
 jq -n --arg reason "$reason" --arg msg "$summary" '{decision: "block", reason: $reason, systemMessage: $msg}'

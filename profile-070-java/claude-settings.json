@@ -1,0 +1,53 @@
+{
+    "hooks": {
+        "PostToolUse": [
+            {
+                "matcher": "Write|Edit",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/crap4java-check.sh",
+                        "timeout": 250,
+                        "statusMessage": "Running crap4java on the touched Java class..."
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/semgrep-java-check.sh",
+                        "timeout": 70,
+                        "statusMessage": "Running semgrep on the touched Java file..."
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/spotbugs-check.sh",
+                        "timeout": 200,
+                        "statusMessage": "Running spotbugs + find-sec-bugs on the touched Java module..."
+                    }
+                ]
+            }
+        ],
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/pitest-check.sh",
+                        "timeout": 250,
+                        "statusMessage": "Running pitest mutation testing on the uncommitted diff..."
+                    }
+                ]
+            }
+        ],
+        "SubagentStop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/pitest-check.sh",
+                        "timeout": 250,
+                        "statusMessage": "Running pitest mutation testing on the uncommitted diff..."
+                    }
+                ]
+            }
+        ]
+    }
+}

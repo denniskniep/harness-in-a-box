@@ -293,6 +293,8 @@ done
 
 add_profile "end"
 
+echo "Resolved profiles: ${PROFILES[*]}"
+
 # Start each active profile's bundled compose apps (see find_all_profile_compose_files
 # above) before any pre-claude.sh scripts run, so a pre-claude.sh (e.g. the
 # wiki profile's scrape, which needs firecrawl reachable) can rely on them

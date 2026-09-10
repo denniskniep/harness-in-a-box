@@ -22,3 +22,45 @@ RUN curl -fsSL https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/
     tar -C /sandbox -xzf /tmp/maven.tar.gz && \
     rm /tmp/maven.tar.gz && \
     ln -s /sandbox/apache-maven-${MAVEN_VERSION}/bin/mvn /sandbox/.local/bin/mvn
+
+# crap4java (CRAP score, https://github.com/unclebob/crap4java) -- no prebuilt
+# release or Maven Central artifact, so build the jar from source at image build
+# time. Invoked via the absolute Maven path since /sandbox/.local/bin isn't on
+# PATH for RUN steps (only added to it interactively via .bashrc). Pinned to an
+# audited commit (main HEAD as of 2026-03-13, "Refresh Java tool READMEs") --
+# a full (non --depth 1) clone so the pinned SHA stays checkout-able as the
+# upstream branch moves; bump deliberately when upgrading.
+RUN git clone https://github.com/unclebob/crap4java.git /tmp/crap4java && \
+    cd /tmp/crap4java && \
+    git checkout 69b561209f130ece728f19b0001e90df5a117c3a && \
+    /sandbox/apache-maven-${MAVEN_VERSION}/bin/mvn -q -f /tmp/crap4java/pom.xml -DskipTests package && \
+    mkdir -p /sandbox/.local/lib && \
+    cp /tmp/crap4java/target/crap4java-*.jar /sandbox/.local/lib/crap4java.jar && \
+    rm -rf /tmp/crap4java && \
+    printf '#!/usr/bin/env bash\nexec java -jar /sandbox/.local/lib/crap4java.jar "$@"\n' > /sandbox/.local/bin/crap4java && \
+    chmod +x /sandbox/.local/bin/crap4java
+
+# SpotBugs + FindSecBugs (bytecode-level bug/security-pattern scanner, the Java
+# analog of gosec) -- installed as a standalone CLI tarball rather than a
+# Maven/Gradle plugin, so it works regardless of the target project's build
+# file. FindSecBugs (security-specific bug patterns) is loaded explicitly via
+# -pluginList at scan time rather than relying on plugins/-dir auto-discovery,
+# which isn't documented SpotBugs CLI behavior.
+ENV SPOTBUGS_VERSION=4.10.4
+ENV FINDSECBUGS_VERSION=1.14.0
+ENV SPOTBUGS_HOME=/sandbox/spotbugs-${SPOTBUGS_VERSION}
+RUN curl -fsSL https://github.com/spotbugs/spotbugs/releases/download/${SPOTBUGS_VERSION}/spotbugs-${SPOTBUGS_VERSION}.tgz -o /tmp/spotbugs.tgz && \
+    tar -C /sandbox -xzf /tmp/spotbugs.tgz && \
+    rm /tmp/spotbugs.tgz && \
+    mkdir -p "$SPOTBUGS_HOME/plugins" && \
+    curl -fsSL "https://search.maven.org/remotecontent?filepath=com/h3xstream/findsecbugs/findsecbugs-plugin/${FINDSECBUGS_VERSION}/findsecbugs-plugin-${FINDSECBUGS_VERSION}.jar" \
+        -o "$SPOTBUGS_HOME/plugins/findsecbugs-plugin-${FINDSECBUGS_VERSION}.jar" && \
+    printf '#!/usr/bin/env bash\nexec java -jar %s/lib/spotbugs.jar "$@"\n' "$SPOTBUGS_HOME" > /sandbox/.local/bin/spotbugs && \
+    chmod +x /sandbox/.local/bin/spotbugs
+
+COPY --chown=1000:1000 hooks/crap4java-check.sh /sandbox/.claude/hooks/crap4java-check.sh
+COPY --chown=1000:1000 hooks/semgrep-java-check.sh /sandbox/.claude/hooks/semgrep-java-check.sh
+COPY --chown=1000:1000 hooks/spotbugs-check.sh /sandbox/.claude/hooks/spotbugs-check.sh
+COPY --chown=1000:1000 hooks/pitest-check.sh /sandbox/.claude/hooks/pitest-check.sh
+COPY --chown=1000:1000 hooks/quality-check-java-all.sh /sandbox/.claude/hooks/quality-check-java-all.sh
+COPY --chown=1000:1000 commands/quality-check-java.md /sandbox/.claude/commands/quality-check-java.md

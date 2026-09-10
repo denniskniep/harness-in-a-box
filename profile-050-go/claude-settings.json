@@ -18,9 +18,15 @@
                     },
                     {
                         "type": "command",
-                        "command": "/sandbox/.claude/hooks/semgrep-check.sh",
+                        "command": "/sandbox/.claude/hooks/semgrep-go-check.sh",
                         "timeout": 70,
                         "statusMessage": "Running semgrep on the touched Go file..."
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/gosec-check.sh",
+                        "timeout": 70,
+                        "statusMessage": "Running gosec on the touched Go package..."
                     }
                 ]
             }

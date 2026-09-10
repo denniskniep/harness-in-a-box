@@ -16,7 +16,10 @@ gomod="$(cd "$pkg_dir" && go env GOMOD 2>/dev/null || true)"
 [[ -n "$gomod" && "$gomod" != /dev/null ]] || exit 0
 
 mod_root="$(dirname "$gomod")"
+mod_root_real="$(realpath -m "$mod_root")"
 rel_pkg="${pkg_dir#"$mod_root"/}"
+mod_root_rel="$(realpath -m --relative-to="$PWD" "$mod_root_real")"
+[[ "$mod_root_rel" == "." ]] && mod_root_rel="./"
 
 start_ts=$(date +%s)
 crap_out="$(cd "$mod_root" && timeout 60 crap4go -- "$rel_pkg" 2>&1 || true)"
@@ -38,9 +41,9 @@ EOF
 crap_flagged="$(awk 'NF>=4 { score=$NF; if (score ~ /^[0-9.]+$/ && score+0 >= 5) c++ } END{print c+0}' <<<"$crap_out")"
 
 if [[ "$crap_flagged" -eq 0 ]]; then
-    summary="crap4go ($rel_pkg): clean — no moderate/crappy functions. (${elapsed}s)"
+    summary="crap4go ($rel_pkg): clean — no moderate/crappy functions. [root: $mod_root_rel] (${elapsed}s)"
 else
-    summary="crap4go ($rel_pkg): $crap_flagged function(s) ≥ moderate CRAP — see context. (${elapsed}s)"
+    summary="crap4go ($rel_pkg): $crap_flagged function(s) ≥ moderate CRAP — see context. [root: $mod_root_rel] (${elapsed}s)"
 fi
 
 jq -n --arg ctx "$context" --arg msg "$summary" \

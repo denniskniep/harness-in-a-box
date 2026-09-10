@@ -16,7 +16,10 @@ gomod="$(cd "$pkg_dir" && go env GOMOD 2>/dev/null || true)"
 [[ -n "$gomod" && "$gomod" != /dev/null ]] || exit 0
 
 mod_root="$(dirname "$gomod")"
+mod_root_real="$(realpath -m "$mod_root")"
 rel_pkg="${pkg_dir#"$mod_root"/}"
+mod_root_rel="$(realpath -m --relative-to="$PWD" "$mod_root_real")"
+[[ "$mod_root_rel" == "." ]] && mod_root_rel="./"
 
 start_ts=$(date +%s)
 lint_out="$(cd "$mod_root" && timeout 60 golangci-lint run "./$rel_pkg" 2>&1 || true)"
@@ -34,9 +37,9 @@ EOF
 )"
 
 if [[ "$issue_count" -eq 0 ]]; then
-    summary="golangci-lint ($rel_pkg): clean — no issues. (${elapsed}s)"
+    summary="golangci-lint ($rel_pkg): clean — no issues. [root: $mod_root_rel] (${elapsed}s)"
 else
-    summary="golangci-lint ($rel_pkg): $issue_count issue(s) — see context. (${elapsed}s)"
+    summary="golangci-lint ($rel_pkg): $issue_count issue(s) — see context. [root: $mod_root_rel] (${elapsed}s)"
 fi
 
 jq -n --arg ctx "$context" --arg msg "$summary" \
