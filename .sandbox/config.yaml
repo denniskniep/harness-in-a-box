@@ -1,3 +1,6 @@
+profiles:
+  - default
+
 # Files to upload into the sandbox before it starts. `source` is a local path
 # (relative to this .sandbox/ dir unless absolute) or an http(s) URL
 # (downloaded once, cached under .sandbox/.cache/). `replaceEnvVars: true`
@@ -9,8 +12,7 @@
 #
 # Other profiles this workdir depends on (activated automatically):
 #
-# profiles:
-#   - wiki
+
 #
 # Set requireGPU: true if this profile needs GPU access; --gpu is passed to
 # `openshell sandbox create` if any active profile sets it.

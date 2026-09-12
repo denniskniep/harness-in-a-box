@@ -72,7 +72,9 @@ WORKDIR="$(pwd)"
 
 # --init scaffolds a workdir's own .sandbox/ (see "`.sandbox` folder" in
 # Readme.md) with one example of every file a profile can supply (except
-# applications/, which needs a real compose app to be meaningful). Each file
+# applications/, which needs a real compose app to be meaningful), plus a
+# README.md briefing an agent working in that workdir on what each file does.
+# Each file
 # is inert -- comments/no-op content showing the syntax, nothing that changes
 # sandbox behavior -- and only written if missing, so re-running --init never
 # clobbers customizations. Also creates a starter .gitignore if missing.
@@ -198,6 +200,120 @@ FROM scratch
 
 # RUN apt-get update && apt-get install -y --no-install-recommends my-package \
 #     && rm -rf /var/lib/apt/lists/*
+EOF
+
+    create_if_missing "$SANDBOX_DIR/README.md" <<'EOF' || true
+# `.sandbox/`
+
+Per-workdir customization for the `claude.sh` sandbox launcher (run from the
+workdir *containing* this dir, not from here). All files below are optional —
+edit what you need, delete the rest; each was created inert (comments only,
+no effect on the sandbox) by `claude.sh --init`. Re-run `--init` any time —
+it only writes files that don't already exist, so it never clobbers edits.
+
+### `.secrets.env` (gitignored)
+Personal credentials. Each line becomes a `--credential` for
+`openshell provider create`.
+```
+MY_API_TOKEN=sk-...
+```
+
+### `.env` (gitignored)
+Sandbox environment variables. Each line becomes a `--env KEY=VALUE` for the
+sandbox, and can fill `$VAR` placeholders in this dir's `policy.yaml`/`config.yaml`.
+```
+MY_SERVICE_URL=https://example.internal
+```
+
+### `env` (committed)
+Same effect as `.env`, but safe to commit and share publicly.
+```
+MY_SHARED_SETTING=value
+```
+
+### `policy.yaml`
+Its `network_policies` key is merged into the base `profile-000-begin/policy.yaml`'s
+(this file wins on name collision). No other key is read.
+```yaml
+network_policies:
+  my_service:
+    name: my-service
+    endpoints:
+      - host: $MY_SERVICE_HOST
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+    binaries:
+      - path: /usr/bin/my-cli
+```
+
+### `config.yaml`
+`upload:` — files to upload into the sandbox before it starts. `source` is a
+local path (relative to this `.sandbox/` dir unless absolute) or an http(s)
+URL (downloaded once, cached under `.sandbox/.cache/`). `replaceEnvVars: true`
+substitutes `$VAR` placeholders (from this dir's `.env`) in the uploaded file.
+```yaml
+upload:
+  - source: ./my-config.toml
+    target: /sandbox/my-config.toml
+```
+`mounts:` — extra host directories/files to bind-mount into the sandbox.
+`source` is absolute or relative to this `.sandbox/` dir (same convention as
+`upload`). `target` is absolute, relative to `/sandbox/development/`, or
+omitted (defaults to `/sandbox/development/<source-folder-name>`).
+```yaml
+mounts:
+  - source: ../other-project
+    target: other-project
+```
+`profiles:` — other profiles this workdir depends on (activated automatically).
+```yaml
+profiles:
+  - wiki
+```
+`requireGPU: true` — passes `--gpu` to `openshell sandbox create` if any active
+profile sets it.
+
+### `claude-settings.json`
+Deep-merged into `~/.claude/settings.json` inside the sandbox (objects merged,
+arrays concatenated — e.g. add hooks without replacing the base set).
+```json
+{
+    "$schema": "https://json.schemastore.org/claude-code-settings.json"
+}
+```
+
+### `pre-claude.sh` (executable)
+Runs on the HOST (not in the sandbox), near the start of `claude.sh`, before
+secrets/env/image-build/upload setup. Use for host-side prep, e.g. fetching a
+build artifact or warming a cache.
+```bash
+curl -fsSL https://example.com/data.json -o "$(dirname "${BASH_SOURCE[0]}")/data.json"
+```
+
+### `pre-entrypoint.sh` (executable)
+Layered onto the image and run inside the sandbox before the main shell. Use
+to re-enable a plugin `profile-999-end` disabled, or other one-time
+container-start setup.
+```bash
+/sandbox/.local/bin/claude plugin enable my-plugin
+/sandbox/activate-skills.sh "my-skill"
+```
+
+### `Dockerfile`
+Always built and layered onto the image when present (regardless of active
+profiles), right before `profile-999-end`. The `FROM` line is rewritten to
+chain onto the prior layer automatically — its value here is unused.
+```dockerfile
+FROM scratch
+RUN apt-get update && apt-get install -y --no-install-recommends my-package \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+### `applications/<app>/docker-compose*.yaml` (not scaffolded — needs real content)
+An extra compose stack, auto-started before the sandbox and auto-stopped by
+`claude.sh --down`, e.g. a database or mock service this workdir's tests need.
 EOF
 
     GITIGNORE="$WORKDIR/.gitignore"

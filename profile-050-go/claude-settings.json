@@ -38,7 +38,10 @@
                         "type": "command",
                         "command": "/sandbox/.claude/hooks/gremlins-check.sh",
                         "timeout": 280,
-                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff..."
+                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background gremlins mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "Gremlins mutation testing found issues"
                     }
                 ]
             }
@@ -50,7 +53,10 @@
                         "type": "command",
                         "command": "/sandbox/.claude/hooks/gremlins-check.sh",
                         "timeout": 280,
-                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff..."
+                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background gremlins mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "Gremlins mutation testing found issues"
                     }
                 ]
             }

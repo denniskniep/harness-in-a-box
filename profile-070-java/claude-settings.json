@@ -32,7 +32,10 @@
                         "type": "command",
                         "command": "/sandbox/.claude/hooks/pitest-check.sh",
                         "timeout": 250,
-                        "statusMessage": "Running pitest mutation testing on the uncommitted diff..."
+                        "statusMessage": "Running pitest mutation testing on the uncommitted diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background pitest mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "Pitest mutation testing found issues"
                     }
                 ]
             }
@@ -44,7 +47,10 @@
                         "type": "command",
                         "command": "/sandbox/.claude/hooks/pitest-check.sh",
                         "timeout": 250,
-                        "statusMessage": "Running pitest mutation testing on the uncommitted diff..."
+                        "statusMessage": "Running pitest mutation testing on the uncommitted diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background pitest mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "Pitest mutation testing found issues"
                     }
                 ]
             }
