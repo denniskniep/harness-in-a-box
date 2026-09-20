@@ -77,3 +77,4 @@ fi
 COST_FMT=$(printf '$%.2f' "$COST")
 echo -e "${BAR_COLOR}${BAR}${RESET} ${PCT}% (${USED_K}/${MAX_K}) | ${YELLOW}${COST_FMT}${RESET} | ⏱️ ${MINS}m ${SECS}s | ${CYAN}[$MODEL]${RESET} 📁 ${DIR##*/}$BRANCH"
 [ -n "$QUALITY" ] && echo -e "$QUALITY"
+exit 0

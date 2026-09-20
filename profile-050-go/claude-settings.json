@@ -75,57 +75,6 @@
                     }
                 ]
             }
-        ],
-        "SubagentStop": [
-            {
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/crap4go-check.sh",
-                        "timeout": 200,
-                        "statusMessage": "Running crap4go on the uncommitted Go diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background crap4go feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "crap4go found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/golangci-lint-check.sh",
-                        "timeout": 200,
-                        "statusMessage": "Running golangci-lint on the uncommitted Go diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background golangci-lint feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "golangci-lint found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/semgrep-go-check.sh",
-                        "timeout": 200,
-                        "statusMessage": "Running semgrep on the uncommitted Go diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background semgrep feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "semgrep found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/gosec-check.sh",
-                        "timeout": 200,
-                        "statusMessage": "Running gosec on the uncommitted Go diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background gosec feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "gosec found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/gremlins-check.sh",
-                        "timeout": 300,
-                        "statusMessage": "Running gremlins mutation testing on the uncommitted diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background gremlins mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "Gremlins mutation testing found issues"
-                    }
-                ]
-            }
         ]
     }
 }

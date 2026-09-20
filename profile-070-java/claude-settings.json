@@ -66,48 +66,6 @@
                     }
                 ]
             }
-        ],
-        "SubagentStop": [
-            {
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/crap4java-check.sh",
-                        "timeout": 320,
-                        "statusMessage": "Running crap4java on the uncommitted Java diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background crap4java feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "crap4java found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/semgrep-java-check.sh",
-                        "timeout": 200,
-                        "statusMessage": "Running semgrep on the uncommitted Java diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background semgrep feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "semgrep found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/spotbugs-check.sh",
-                        "timeout": 320,
-                        "statusMessage": "Running spotbugs + find-sec-bugs on the uncommitted Java diff's module...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background spotbugs feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "spotbugs found issues"
-                    },
-                    {
-                        "type": "command",
-                        "command": "/sandbox/.claude/hooks/pitest-check.sh",
-                        "timeout": 300,
-                        "statusMessage": "Running pitest mutation testing on the uncommitted diff...",
-                        "asyncRewake": true,
-                        "rewakeMessage": "Background pitest mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
-                        "rewakeSummary": "Pitest mutation testing found issues"
-                    }
-                ]
-            }
         ]
     }
 }
