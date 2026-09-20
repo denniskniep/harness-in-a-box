@@ -58,9 +58,8 @@ RUN curl -fsSL https://github.com/spotbugs/spotbugs/releases/download/${SPOTBUGS
     printf '#!/usr/bin/env bash\nexec java -jar %s/lib/spotbugs.jar "$@"\n' "$SPOTBUGS_HOME" > /sandbox/.local/bin/spotbugs && \
     chmod +x /sandbox/.local/bin/spotbugs
 
+COPY --chown=1000:1000 hooks/quality-defer-lib-java.sh /sandbox/.claude/hooks/quality-defer-lib-java.sh
 COPY --chown=1000:1000 hooks/crap4java-check.sh /sandbox/.claude/hooks/crap4java-check.sh
 COPY --chown=1000:1000 hooks/semgrep-java-check.sh /sandbox/.claude/hooks/semgrep-java-check.sh
 COPY --chown=1000:1000 hooks/spotbugs-check.sh /sandbox/.claude/hooks/spotbugs-check.sh
 COPY --chown=1000:1000 hooks/pitest-check.sh /sandbox/.claude/hooks/pitest-check.sh
-COPY --chown=1000:1000 hooks/quality-check-java-all.sh /sandbox/.claude/hooks/quality-check-java-all.sh
-COPY --chown=1000:1000 commands/quality-check-java.md /sandbox/.claude/commands/quality-check-java.md

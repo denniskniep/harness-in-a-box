@@ -161,6 +161,12 @@ EOF
 # `openshell sandbox create` if any active profile sets it.
 #
 # requireGPU: true
+#
+# Ports to forward from the sandbox; each becomes a `--forward <port>` on
+# `openshell sandbox create`.
+#
+# ports:
+#   - 8000
 EOF
 
     create_if_missing "$SANDBOX_DIR/claude-settings.json" <<'EOF' || true
@@ -275,6 +281,14 @@ profiles:
 `requireGPU: true` — passes `--gpu` to `openshell sandbox create` if any active
 profile sets it.
 
+`ports:` — ports to forward from the sandbox; each becomes a `--forward <port>`
+on `openshell sandbox create`. Unioned with any `--forward <port>` passed to
+`claude.sh` itself.
+```yaml
+ports:
+  - 8000
+```
+
 ### `claude-settings.json`
 Deep-merged into `~/.claude/settings.json` inside the sandbox (objects merged,
 arrays concatenated — e.g. add hooks without replacing the base set).
@@ -350,6 +364,14 @@ fi
 # plugins). The workdir's own .sandbox/ dir (see below) is treated the same
 # way as "profile-998-workdir" -- always on, sorted right before end. No
 # other profile may use number 998 or higher.
+validate_port() {
+    local port="$1" ctx="${2:-}"
+    if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || (( port < 1 || port > 65535 )); then
+        echo "Error: invalid port '$port'${ctx:+ ($ctx)}" >&2
+        exit 1
+    fi
+}
+
 PROFILES=()
 declare -A PROFILE_DIR_OF
 declare -A PROFILE_VISITING
@@ -393,9 +415,27 @@ add_profile() {
 
 add_profile "begin"
 
-for arg in "$@"; do
-    [ "$arg" = "--down" ] && continue
-    add_profile "${arg#--}"
+# --forward <port> forwards an extra port from the sandbox, unioned below with
+# any ports listed in config.yaml `ports:` arrays. Every other flag is treated
+# as a profile name (--<name>).
+CLI_PORTS=()
+ARGV=("$@")
+i=0
+while [ $i -lt ${#ARGV[@]} ]; do
+    arg="${ARGV[$i]}"
+    case "$arg" in
+        --down) ;;
+        --forward)
+            i=$((i + 1))
+            port="${ARGV[$i]:-}"
+            validate_port "$port" "--forward"
+            CLI_PORTS+=("$port")
+            ;;
+        *)
+            add_profile "${arg#--}"
+            ;;
+    esac
+    i=$((i + 1))
 done
 
 # The workdir's own .sandbox/ dir is treated as an implicit final profile
@@ -636,6 +676,31 @@ for name in "${PROFILES[@]}"; do
     fi
 done
 
+# Ports to forward from the sandbox: the union of each active profile's
+# config.yaml `ports:` array (workdir's .sandbox/config.yaml included) and any
+# --forward <port> CLI args; each becomes a `--forward <port>` on
+# `openshell sandbox create`.
+declare -A PORTS_SEEN=()
+PORT_ARGS=()
+add_port() {
+    local port="$1"
+    [ -n "${PORTS_SEEN[$port]:-}" ] && return
+    PORTS_SEEN["$port"]=1
+    PORT_ARGS+=(--forward "$port")
+}
+for name in "${PROFILES[@]}"; do
+    cfg="${PROFILE_DIR_OF[$name]}/config.yaml"
+    [ -f "$cfg" ] || continue
+    while IFS= read -r port; do
+        [ -z "$port" ] && continue
+        validate_port "$port" "$cfg"
+        add_port "$port"
+    done < <(yq '.ports // [] | .[]' "$cfg")
+done
+for port in "${CLI_PORTS[@]}"; do
+    add_port "$port"
+done
+
 # Build the final claude-settings.json: ${PROFILES[0]} ("begin") supplies the
 # base claude-settings.json, deep-merged with every other active profile's
 # claude-settings.json (e.g. profile-060-ntfy's notification hooks; the
@@ -804,12 +869,19 @@ fi
 # Create sandbox
 echo "Starting sandbox '$SANDBOX_NAME'..."
 echo "with policy '$TMP_POLICY'"
+
+# --no-keep deletes the sandbox when the session ends; skipped when any port
+# is forwarded so a forwarded service can keep running past the session.
+NO_KEEP_ARGS=(--no-keep)
+[ ${#PORT_ARGS[@]} -gt 0 ] && NO_KEEP_ARGS=()
+
 openshell sandbox create \
     --name "$SANDBOX_NAME" \
     --from "$DOCKERFILE" \
-    --no-keep \
+    "${NO_KEEP_ARGS[@]}" \
     --tty \
     "${GPU_ARGS[@]}" \
+    "${PORT_ARGS[@]}" \
     --env NODE_USE_ENV_PROXY=0 \
     --env "PROJECT_NAME=$PROJECT_NAME" \
     "${ENV_ARGS[@]}" \

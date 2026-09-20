@@ -1,40 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# runs semgrep (Go ruleset) against the touched file and feeds the results back to
-# Claude as additionalContext. Fires on any .go file (production or test).
+# Stop hook: runs semgrep (Go rule pack) over the whole Go module containing
+# the session's cwd -- not just the files touched by the uncommitted diff.
+# Skipped (or replayed, if still blocking) when nothing under the module or
+# the rule pack has changed since the last recorded run for it; see
+# quality_gate/quality_report in quality-defer-lib.sh.
 
-input="$(cat)"
-file="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
+source /sandbox/.claude/hooks/quality-defer-lib.sh
+source /sandbox/.claude/hooks/quality-defer-lib-go.sh
 
-[[ "$file" == *.go ]] || exit 0
-[[ "$file" == -* ]] && exit 0
-[[ -f "$file" ]] || exit 0
+quality_init "semgrep-go" quality_go_mod_root "semgrep (go): skipped — not a Go module." '*.go' 'go.mod' 'go.sum'
 
-file_real="$(realpath -m -- "$file")"
-file_rel="$(realpath -m --relative-to="$PWD" -- "$file_real")"
-
-start_ts=$(date +%s)
-semgrep_json="$(timeout 60 semgrep scan --metrics=off --json --quiet -- "$file" 2>/dev/null || true)"
-elapsed=$(( $(date +%s) - start_ts ))
+semgrep_json="$(cd "$mod_root" && timeout 180 semgrep scan --config "$SEMGREP_RULES/go" --metrics=off --json --quiet . 2>/dev/null || true)"
 
 issue_count="$(jq -r '.results | length' <<<"$semgrep_json" 2>/dev/null || echo 0)"
 findings="$(jq -r '.results[] | "\(.path):\(.start.line): [\(.check_id)] \(.extra.message)"' <<<"$semgrep_json" 2>/dev/null)"
 
-context="$(cat <<EOF
-### semgrep ($SEMGREP_RULES/go) — $file_rel
+reason="$(cat <<EOF
+### semgrep ($SEMGREP_RULES/go, whole module) — $mod_root
 $findings
 
 ### Required action
-Fix every finding reported above before continuing.
+Fix every finding reported above before continuing. If a finding is a
+genuine false positive or an accepted exception, suppress it in place
+instead: add \`// nosemgrep: <check-id>\` (the exact check_id shown above) on
+the flagged line, with a trailing comment explaining why. That's a real,
+reviewable code change, so this check re-evaluates it on the next run.
 EOF
 )"
 
-if [[ "$issue_count" -eq 0 ]]; then
-    summary="semgrep ($file_rel): clean — no findings. (${elapsed}s)"
-else
-    summary="semgrep ($file_rel): $issue_count finding(s) — see context. (${elapsed}s)"
-fi
-
-jq -n --arg ctx "$context" --arg msg "$summary" \
-    '{systemMessage: $msg, hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $ctx}}'
+quality_report "semgrep-go" "$mod_root" "$state_hash" "$issue_count" \
+    "semgrep (go): clean — no findings in $mod_root. ($(elapsed)s)" "$reason" "$input"

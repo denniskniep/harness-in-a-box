@@ -14,6 +14,7 @@ network_policies:
         access: full
     binaries:
       - path: /sandbox/.uv/python/cpython-3.14.3-linux-x86_64-gnu/bin/python3.14
+      - path: /usr/bin/curl
 
   ocr_to_llm:
     name: open-code-review-to-llm

@@ -24,10 +24,9 @@ RUN go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest && 
 RUN go install github.com/securego/gosec/v2/cmd/gosec@latest && \
     ln -s /sandbox/go/bin/gosec /sandbox/.local/bin/gosec
 
+COPY --chown=1000:1000 hooks/quality-defer-lib-go.sh /sandbox/.claude/hooks/quality-defer-lib-go.sh
 COPY --chown=1000:1000 hooks/crap4go-check.sh /sandbox/.claude/hooks/crap4go-check.sh
 COPY --chown=1000:1000 hooks/gremlins-check.sh /sandbox/.claude/hooks/gremlins-check.sh
 COPY --chown=1000:1000 hooks/golangci-lint-check.sh /sandbox/.claude/hooks/golangci-lint-check.sh
 COPY --chown=1000:1000 hooks/semgrep-go-check.sh /sandbox/.claude/hooks/semgrep-go-check.sh
 COPY --chown=1000:1000 hooks/gosec-check.sh /sandbox/.claude/hooks/gosec-check.sh
-COPY --chown=1000:1000 hooks/quality-check-go-all.sh /sandbox/.claude/hooks/quality-check-go-all.sh
-COPY --chown=1000:1000 commands/quality-check-go.md /sandbox/.claude/commands/quality-check-go.md

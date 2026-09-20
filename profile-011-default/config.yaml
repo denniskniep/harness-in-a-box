@@ -1,5 +1,4 @@
 profiles:
   - firecrawl
-  - wiki
   - ntfy
-  - superpowers
+  - gsd

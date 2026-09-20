@@ -148,4 +148,14 @@ RUN chown -R 1000:1000 /sandbox/
 USER 1000
 RUN /sandbox/.local/bin/claude plugin marketplace add anthropics/claude-plugins-official
 
+# Clean architecture / SOLID guidance skill -- baked in for every profile but
+# inert by default; only profile-050-go and profile-070-java re-activate it.
+COPY --chown=1000:1000 skills/clean-architecture /sandbox/.claude/skills/clean-architecture
+RUN /sandbox/deactivate-skills.sh "clean-architecture"
+COPY --chown=1000:1000 hooks/clean-architecture-activate.sh /sandbox/.claude/hooks/clean-architecture-activate.sh
+
+# Shared defer-marker helper for the Go/Java quality-check Stop hooks (see
+# profile-050-go, profile-070-java) -- inert unless one of those hooks sources it.
+COPY --chown=1000:1000 hooks/quality-defer-lib.sh /sandbox/.claude/hooks/quality-defer-lib.sh
+
 ENTRYPOINT ["/bin/bash"]

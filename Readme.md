@@ -161,7 +161,7 @@ pr-agent --pr_url <pr-url> review
 
 ### Go
 
-`profile-050-go`. Wires PostToolUse/Stop hooks that run crap4go (CRAP score), golangci-lint, gosec, gremlins (mutation testing), and semgrep against every touched Go file/package, feeding results back to Claude until clean. Also adds a `/quality-check-go` command for a full-repo sweep. Depends on `semgrep`.
+`profile-050-go`. Wires PostToolUse/Stop hooks that run crap4go (CRAP score), golangci-lint, gosec, gremlins (mutation testing), and semgrep against every touched Go file/package, feeding results back to Claude until clean. Depends on `semgrep`.
 
 ### Wails
 
@@ -173,7 +173,7 @@ pr-agent --pr_url <pr-url> review
 
 ### Java
 
-`profile-070-java`. Java analog of [Go](#go): wires PostToolUse/Stop hooks for crap4java, spotbugs + find-sec-bugs, pitest (mutation testing), and semgrep, plus a `/quality-check-java` full-repo sweep. Depends on `semgrep`.
+`profile-070-java`. Java analog of [Go](#go): wires PostToolUse/Stop hooks for crap4java, spotbugs + find-sec-bugs, pitest (mutation testing), and semgrep. Depends on `semgrep`.
 
 ### Holmes
 
@@ -240,7 +240,7 @@ Create a `profile-<NNN>-<name>/` directory in this repo, where `<NNN>` is a numb
 | `.env`                                    | Extra lines merged into the base `profile-000-begin/.env`, each becoming a `--env` for `openshell sandbox create` (gitignored — for private paths/URLs)                                                                                      |
 | `env`                                     | Same effect as `.env`, but **not** gitignored — for general-purpose values safe to commit and share publicly                                                                                                                                 |
 | `policy.yaml`                             | Its `network_policies` key is merged into the base `profile-000-begin/policy.yaml`'s `network_policies` (profile keys win on name collision)                                                                                                 |
-| `config.yaml`                             | `upload:` and `mounts:` entries (same format as the workdir's, see below), merged in, plus an optional `profiles:` list of other profiles this one depends on (activated automatically, added before this profile so its own files still win on collision) |
+| `config.yaml`                             | `upload:`, `mounts:`, and `ports:` entries (same format as the workdir's, see below), merged in, plus an optional `profiles:` list of other profiles this one depends on (activated automatically, added before this profile so its own files still win on collision) |
 | `Dockerfile`                              | Layered onto the sandbox image to install profile-specific tooling                                                                                                                                                                           |
 | `applications/<app>/docker-compose*.y*ml` | A docker-compose app bundled with the profile (e.g. `profile-002-firecrawl/applications/firecrawl/`)                                                                                                                                         |
 | `pre-claude.sh`                           | If the profile is activated, executed on the **host** (not in the sandbox) near the start of `claude.sh`, before secrets/env/image-build/upload setup                                                                                        |
@@ -298,6 +298,18 @@ mounts:
 ```
 
 `source` may be absolute, or relative to the directory containing that `config.yaml` (same convention as `upload` — for the workdir's own `config.yaml`, that's `.sandbox/`). `target` may be absolute (used as-is), relative (resolved under `/sandbox/development/`), or omitted entirely — in which case the mount lands at `/sandbox/development/<source-folder-name>`.
+
+### forward ports from the sandbox
+
+A `.sandbox/config.yaml` (or a profile's `config.yaml`) may also list ports to forward:
+
+```yaml
+ports:
+  - 8000
+  - 5432
+```
+
+Each entry becomes a `--forward <port>` on `openshell sandbox create`. You can also forward a port ad hoc with `--forward <port>` on `claude.sh` itself, e.g. `claude.sh --forward 8080` — unioned with whatever `config.yaml` already lists (duplicates collapsed).
 
 ## Prerequisite
 

@@ -1,50 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# runs crap4go (CRAP score) against the touched package and feeds the results back to
-# Claude as additionalContext. Fires on any .go file (production or test) since editing
-# either changes the package's complexity/coverage numbers.
+# Stop hook: runs crap4go (CRAP score) over the whole Go module containing
+# the session's cwd -- not just the packages touched by the uncommitted
+# diff, since coverage-derived scores can shift for untouched functions too.
+# Skipped (or replayed, if still blocking) when nothing under the module has
+# changed since the last recorded run for it; see quality_gate/quality_report
+# in quality-defer-lib.sh.
 
-input="$(cat)"
-file="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
+source /sandbox/.claude/hooks/quality-defer-lib.sh
+source /sandbox/.claude/hooks/quality-defer-lib-go.sh
 
-[[ "$file" == *.go ]] || exit 0
-[[ -f "$file" ]] || exit 0
+quality_init "crap4go" quality_go_mod_root "crap4go: skipped — not a Go module." '*.go' 'go.mod' 'go.sum'
 
-pkg_dir="$(cd "$(dirname "$file")" && pwd)"
-gomod="$(cd "$pkg_dir" && go env GOMOD 2>/dev/null || true)"
-[[ -n "$gomod" && "$gomod" != /dev/null ]] || exit 0
+crap_out="$(cd "$mod_root" && timeout 180 crap4go 2>&1 || true)"
 
-mod_root="$(dirname "$gomod")"
-mod_root_real="$(realpath -m "$mod_root")"
-rel_pkg="${pkg_dir#"$mod_root"/}"
-mod_root_rel="$(realpath -m --relative-to="$PWD" "$mod_root_real")"
-[[ "$mod_root_rel" == "." ]] && mod_root_rel="./"
+crap_flagged="$(awk 'NF>=4 { score=$NF; if (score ~ /^[0-9.]+$/ && score+0 >= 5) c++ } END{print c+0}' <<<"$crap_out")"
 
-start_ts=$(date +%s)
-crap_out="$(cd "$mod_root" && timeout 60 crap4go -- "$rel_pkg" 2>&1 || true)"
-elapsed=$(( $(date +%s) - start_ts ))
-
-context="$(cat <<EOF
-### crap4go (CRAP score) — $rel_pkg
+reason="$(cat <<EOF
+### crap4go (CRAP score, whole module) — $mod_root
 Columns: Function/method name, Package, CC (cyclomatic complexity), Cov% (test coverage), CRAP (combines the two). CRAP 1-5 = clean, 5-30 = moderate (consider refactoring or more tests), 30+ = crappy (complex and under-tested).
 $crap_out
 
 ### Required action
 Keep refining these tests (or the code) until crap4go reports every function in this
-package as clean (1-5). Moderate (5-30) is acceptable only as an exception, with a
-one-line reason (e.g. an intentionally thin wrapper, generated code). 30+ is never
-acceptable.
+module as clean (1-5). crap4go has no suppression mechanism at all (it's a
+metric, not a linter) — a moderate/crappy score can only be cleared by
+actually lowering complexity or adding coverage, not by annotation or config.
+
 EOF
 )"
 
-crap_flagged="$(awk 'NF>=4 { score=$NF; if (score ~ /^[0-9.]+$/ && score+0 >= 5) c++ } END{print c+0}' <<<"$crap_out")"
-
-if [[ "$crap_flagged" -eq 0 ]]; then
-    summary="crap4go ($rel_pkg): clean — no moderate/crappy functions. [root: $mod_root_rel] (${elapsed}s)"
-else
-    summary="crap4go ($rel_pkg): $crap_flagged function(s) ≥ moderate CRAP — see context. [root: $mod_root_rel] (${elapsed}s)"
-fi
-
-jq -n --arg ctx "$context" --arg msg "$summary" \
-    '{systemMessage: $msg, hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $ctx}}'
+quality_report "crap4go" "$mod_root" "$state_hash" "$crap_flagged" \
+    "crap4go: clean — no moderate/crappy functions in $mod_root. ($(elapsed)s)" "$reason" "$input"

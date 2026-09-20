@@ -1,46 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# runs golangci-lint against the touched package and feeds the results back to
-# Claude as additionalContext. Fires on any .go file (production or test) since
-# editing either can introduce new lint issues in the package.
+# Stop hook: runs golangci-lint over the whole Go module containing the
+# session's cwd -- not just the packages touched by the uncommitted diff, so
+# a cross-package finding can't be missed. Skipped (or replayed, if still
+# blocking) when nothing under the module has changed since the last
+# recorded run for it; see quality_gate/quality_report in quality-defer-lib.sh.
 
-input="$(cat)"
-file="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
+source /sandbox/.claude/hooks/quality-defer-lib.sh
+source /sandbox/.claude/hooks/quality-defer-lib-go.sh
 
-[[ "$file" == *.go ]] || exit 0
-[[ -f "$file" ]] || exit 0
+quality_init "golangci-lint" quality_go_mod_root "golangci-lint: skipped — not a Go module." '*.go' 'go.mod' 'go.sum' '.golangci.yml' '.golangci.yaml'
 
-pkg_dir="$(cd "$(dirname "$file")" && pwd)"
-gomod="$(cd "$pkg_dir" && go env GOMOD 2>/dev/null || true)"
-[[ -n "$gomod" && "$gomod" != /dev/null ]] || exit 0
-
-mod_root="$(dirname "$gomod")"
-mod_root_real="$(realpath -m "$mod_root")"
-rel_pkg="${pkg_dir#"$mod_root"/}"
-mod_root_rel="$(realpath -m --relative-to="$PWD" "$mod_root_real")"
-[[ "$mod_root_rel" == "." ]] && mod_root_rel="./"
-
-start_ts=$(date +%s)
-lint_out="$(cd "$mod_root" && timeout 60 golangci-lint run "./$rel_pkg" 2>&1 || true)"
-elapsed=$(( $(date +%s) - start_ts ))
-
+lint_out="$(cd "$mod_root" && timeout 180 golangci-lint run ./... 2>&1 || true)"
 issue_count="$(grep -cE '^\S+\.go:[0-9]+:[0-9]+:' <<<"$lint_out" || true)"
 
-context="$(cat <<EOF
-### golangci-lint — $rel_pkg
+reason="$(cat <<EOF
+### golangci-lint (whole module) — $mod_root
 $lint_out
 
 ### Required action
-Fix every issue reported above before continuing.
+Fix every issue reported above before continuing. If a finding is a genuine
+false positive or an accepted exception, suppress it in place instead of
+fixing the code: add \`//nolint:<linter-name>\` (e.g. \`//nolint:errcheck\`)
+on the flagged line, with a trailing comment explaining why. That's a real,
+reviewable code change, so this check re-evaluates it on the next run.
 EOF
 )"
 
-if [[ "$issue_count" -eq 0 ]]; then
-    summary="golangci-lint ($rel_pkg): clean — no issues. [root: $mod_root_rel] (${elapsed}s)"
-else
-    summary="golangci-lint ($rel_pkg): $issue_count issue(s) — see context. [root: $mod_root_rel] (${elapsed}s)"
-fi
-
-jq -n --arg ctx "$context" --arg msg "$summary" \
-    '{systemMessage: $msg, hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $ctx}}'
+quality_report "golangci-lint" "$mod_root" "$state_hash" "$issue_count" \
+    "golangci-lint: clean — no issues in $mod_root. ($(elapsed)s)" "$reason" "$input"

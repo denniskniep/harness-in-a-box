@@ -1,6 +1,7 @@
 #!/bin/bash
 input=$(cat)
 
+SESSION_ID=$(echo "$input" | jq -r '.session_id // .sessionId // empty')
 MODEL=$(echo "$input" | jq -r '.model.display_name')
 DIR=$(echo "$input" | jq -r '.workspace.current_dir')
 COST=$(echo "$input" | jq -r '.cost.total_cost_usd // 0')
@@ -27,5 +28,52 @@ MINS=$((DURATION_MS / 60000)); SECS=$(((DURATION_MS % 60000) / 1000))
 BRANCH=""
 git rev-parse --git-dir > /dev/null 2>&1 && BRANCH=" | 🌿 $(git branch --show-current 2>/dev/null)"
 
+# Quality-check tools (golangci-lint, gosec, crap4go, ... — see
+# quality-defer-lib.sh): once a tool has run (or been skipped) this session
+# it stays listed here for the rest of the session, even after it finishes.
+# 🔄 running now | ✅ clean (0 issues) | ❌ issues found (count) | ⏭️ skipped (not applicable)
+QUALITY=""
+if [ -n "$SESSION_ID" ]; then
+    declare -A tools=()
+    for marker in /tmp/claude-running-hooks/"${SESSION_ID}"-*; do
+        [ -e "$marker" ] || continue
+        tools["${marker#/tmp/claude-running-hooks/${SESSION_ID}-}"]=1
+    done
+    for status_file in /tmp/claude-hook-status/"${SESSION_ID}"-*.json; do
+        [ -e "$status_file" ] || continue
+        tool="${status_file#/tmp/claude-hook-status/${SESSION_ID}-}"
+        tools["${tool%.json}"]=1
+    done
+    if [ "${#tools[@]}" -gt 0 ]; then
+        entries=()
+        last_ts=0
+        for tool in $(printf '%s\n' "${!tools[@]}" | sort); do
+            if [ -e "/tmp/claude-running-hooks/${SESSION_ID}-${tool}" ]; then
+                entries+=("🔄${tool}")
+                continue
+            fi
+            status_file="/tmp/claude-hook-status/${SESSION_ID}-${tool}.json"
+            status=$(jq -r '.status // "clean"' "$status_file" 2>/dev/null)
+            count=$(jq -r '.count // 0' "$status_file" 2>/dev/null)
+            ts=$(jq -r '.ts // 0' "$status_file" 2>/dev/null)
+            [[ "$ts" =~ ^[0-9]+$ ]] && [ "$ts" -gt "$last_ts" ] && last_ts="$ts"
+            case "$status" in
+                block) entries+=("❌${tool}:${count}") ;;
+                skipped) entries+=("⏭️${tool}") ;;
+                *) entries+=("✅${tool}:${count}") ;;
+            esac
+        done
+        LAST_RUN=""
+        if [ "$last_ts" -gt 0 ]; then
+            last_run_diff=$(( $(date +%s) - last_ts ))
+            (( last_run_diff < 0 )) && last_run_diff=0
+            LAST_RUN=" ⏱️$((last_run_diff / 60))m $((last_run_diff % 60))s"
+        fi
+
+        IFS=' '; QUALITY="🧪${LAST_RUN} ${entries[*]}"; unset IFS
+    fi
+fi
+
 COST_FMT=$(printf '$%.2f' "$COST")
 echo -e "${BAR_COLOR}${BAR}${RESET} ${PCT}% (${USED_K}/${MAX_K}) | ${YELLOW}${COST_FMT}${RESET} | ⏱️ ${MINS}m ${SECS}s | ${CYAN}[$MODEL]${RESET} 📁 ${DIR##*/}$BRANCH"
+[ -n "$QUALITY" ] && echo -e "$QUALITY"

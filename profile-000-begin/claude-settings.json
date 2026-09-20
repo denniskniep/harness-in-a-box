@@ -52,6 +52,7 @@
     },
     "statusLine": {
         "type": "command",
-        "command": "/sandbox/.claude/statusline.sh"
+        "command": "/sandbox/.claude/statusline.sh",
+        "refreshInterval": 1
     }
 }
