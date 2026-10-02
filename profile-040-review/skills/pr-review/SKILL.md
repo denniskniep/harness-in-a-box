@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: "Review the current code changes (whatever diff is on disk / in git — e.g. after `init-review` has merged a PR's source branch): run a sequential multi-perspective review (functionality, standard, clean-code/complexity, performance, breaking-changes, observability, test-coverage, security), attaching every finding to .pr/review.json. Trigger when the user asks to review the current changes/diff/PR in the checked-out repo."
+description: "Review the current code changes (whatever diff is on disk / in git — e.g. after `review.sh init` has merged a PR's source branch): run a sequential multi-perspective review (functionality, standard, clean-code/complexity, performance, breaking-changes, observability, test-coverage, security, security-audit, framework-boundary, clean-architecture), attaching every finding to .pr/review.json. Trigger when the user asks to review the current changes/diff/PR in the checked-out repo."
 allowed-tools:
   - Read
   - Write
@@ -11,8 +11,8 @@ allowed-tools:
 ---
 
 <objective>
-Review whatever diff is currently on disk (working tree / committed changes, whatever `init-review`
-or the user already checked out) by running 8 review perspectives one after another (each a fresh
+Review whatever diff is currently on disk (working tree / committed changes, whatever `review.sh init`
+or the user already checked out) by running 11 review perspectives one after another (each a fresh
 subagent, so later perspectives see the diff with clean context but also see what earlier
 perspectives already found), attaching every finding to `.pr/review.json`. This skill never talks
 to Azure DevOps: no fetching PR comments, no posting findings back.
@@ -21,7 +21,7 @@ to Azure DevOps: no fetching PR comments, no posting findings back.
 <context>
 Assumes the current working directory is the checked-out repository (the diff every perspective
 inspects is whatever is on disk / in git). If `.pr/review.json` already exists — e.g. seeded by
-`init-review` with findings converted from existing PR comments — treat its contents as context,
+`review.sh init` with findings converted from existing PR comments — treat its contents as context,
 not something to overwrite: read it first, only append to it.
 
 This skill is language-agnostic. Test-coverage tooling is detected per-repo (see perspective 7);
@@ -46,11 +46,11 @@ language a given PR happens to be in is incidental — don't hardcode assumption
    ```
 
    If it already exists, leave its contents as-is and attach to it. This file is the running
-   memory across all 8 perspectives — every perspective's subagent reads it (via the path you
+   memory across all 11 perspectives — every perspective's subagent reads it (via the path you
    give it) to avoid re-flagging what's already recorded, but perspectives never write to it
    themselves (see step 4c) — that keeps merges reliable.
 
-4. **Run the 8 perspectives strictly in order, one subagent at a time** (never in parallel —
+4. **Run the 11 perspectives strictly in order, one subagent at a time** (never in parallel —
    each needs to see what came before). For each perspective below:
 
    a. Spawn one `Agent` call, foreground (`run_in_background: false`), general-purpose. Give it:
@@ -147,6 +147,39 @@ language a given PR happens to be in is incidental — don't hardcode assumption
       business-logic security issues static tools can't see (missing authz checks, IDOR,
       trust-boundary violations, privilege escalation paths). Only report genuine, PR-relevant
       issues — don't dump raw tool output.
+   9. **Security audit** — invoke the `security-audit` skill (via `Skill`) over the diff and
+      fold its findings in. Keep this separate from perspective 8: perspective 8 is semgrep +
+      manual review, this is whatever `security-audit` covers on its own.
+   10. **Framework boundary & encapsulation** — when this diff extends/implements a framework
+      or library's public extension points (e.g. a Keycloak SPI provider, a plugin interface,
+      an abstract base class meant to be subclassed), check that only the framework's public
+      seam is used to get the job done: documented interfaces, public classes/methods, and
+      extension points meant for overriding. Flag reaching into the framework's internals to
+      take a shortcut — reflection into private/package-private members, casting to
+      implementation classes instead of the public interface/SPI type, calling internal/SPI-
+      internal packages, or writing to fields/state not meant to be set from outside — since
+      these break on upgrade and aren't part of any compatibility contract. Not applicable (no
+      finding) for diffs that don't touch a framework extension point at all.
+   11. **Clean architecture & SOLID** — apply these checks to the diff's new/changed types,
+      packages, and branching logic:
+      - **SRP** — a changed type/file/module taking on a second reason to change (e.g.
+        persistence AND business rules AND formatting mixed into one).
+      - **OCP** — a `switch`/`if-else` chain dispatching on a type or kind that already has 3+
+        cases, or that the diff's own commit message/comments imply will grow, growing by
+        another hardcoded case instead of an interface/registry. Don't flag a 2-branch switch
+        with no stated growth — that's YAGNI, not an OCP violation.
+      - **LSP** — a new/changed implementation violating its interface's contract (throwing on
+        inputs the interface allows, narrower return guarantees than existing callers rely on).
+      - **ISP** — a caller forced to depend on a fat interface it uses a small fraction of,
+        where the diff could have defined/used a smaller consumer-sized interface instead.
+      - **DIP** — new domain/business logic directly importing or constructing concrete infra
+        (DB client, HTTP client, filesystem) instead of depending on an interface wired at the
+        entrypoint.
+      - **Module boundaries** — a package/module in the diff exporting far more than one clear
+        entrypoint, domain logic importing framework/DB/transport code, or new files organized
+        by technical layer instead of by feature/domain concept.
+      Only flag violations visible in the changed code itself — don't demand a refactor of
+      pre-existing structure the diff didn't touch.
 
    c. When the subagent returns, parse its JSON. For each finding, render one markdown `text`
    string: `**[<criticality>] <perspective name>**\n\n<description>`, then optionally
@@ -156,8 +189,7 @@ language a given PR happens to be in is incidental — don't hardcode assumption
    recommended_fix are baked into `text`, not kept as separate fields. Append these findings and
    the `open_questions` (tag each with `"perspective": "<name>"` and `"status": "open"`) onto
    `.pr/review.json`'s arrays yourself — read the current file, append, write it back. Never let
-   a subagent write this file directly. `save-review.sh` posts `text` verbatim later, so render
-   it fully here.
+   a subagent write this file directly. `text` is posted verbatim later, so render it fully here.
 
    d. **After every perspective** (not just functionality), check `.pr/review.json` for
    `open_questions` with `"status": "open"`. If there are any, ask the user about them now
@@ -166,7 +198,7 @@ language a given PR happens to be in is incidental — don't hardcode assumption
    (`"status": "answered", "answer": "..."`) and include it as clarified intent in every
    subsequent perspective's prompt (step 4a).
 
-5. **Summarize.** Once all 8 perspectives are done, read the final `.pr/review.json` and present
+5. **Summarize.** Once all 11 perspectives are done, read the final `.pr/review.json` and present
    the user a consolidated summary grouped by criticality (Critical/High first) then perspective
    (counts + one-line gist of each finding). All findings stay attached to `.pr/review.json` —
    nothing is posted anywhere.
@@ -177,6 +209,6 @@ language a given PR happens to be in is incidental — don't hardcode assumption
   a valid, good result, not a failure to find something. `.pr/review.json` is left with whatever
   it already had (possibly still empty arrays).
 - This skill makes no Azure DevOps API calls at all. Getting the PR's diff onto disk (e.g. via
-  `init-review`) and doing anything with the review afterwards (e.g. posting the new findings
-  back via `save-review`) are handled outside this skill.
+  `review.sh init`, run on the host) and doing anything with the review afterwards are handled
+  outside this skill.
 </notes>

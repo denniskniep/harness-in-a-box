@@ -27,19 +27,6 @@ RUN /sandbox/deactivate-skills.sh "security-audit"
 # -------------
 RUN pip install lizard
 
-# init-review: global command to validate the cwd checkout, pull PR review
-# comments into .pr/review.json, and merge (--no-commit) the PR's source
-# branch, ready for the pr-review skill to take over.
-COPY init-review.sh /sandbox/init-review.sh
-RUN chmod 755 /sandbox/init-review.sh && \
-    ln -s /sandbox/init-review.sh /usr/local/bin/init-review
-
-# save-review: global command to post NEW findings from .pr/review.json back to the PR,
-# skipping any finding whose text already matches an existing PR comment.
-COPY save-review.sh /sandbox/save-review.sh
-RUN chmod 755 /sandbox/save-review.sh && \
-    ln -s /sandbox/save-review.sh /usr/local/bin/save-review
-
 USER 1000
 
 # Code review skill (multi-perspective /review over the on-disk diff, findings attached to

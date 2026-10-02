@@ -3,13 +3,28 @@
 # fetching the PR's current comment threads live and skipping any finding whose text already
 # matches an existing (non-deleted, non-system) comment -- no local "posted" bookkeeping.
 # Auth: AZURE_DEVOPS__PAT env var.
+# Invoked via `review.sh save`; see review.sh for orchestration.
 #
 # Usage:
-#   save-review.sh            -> posts new findings for the PR in .pr/azdo-pr.json
-#   save-review.sh --selftest -> offline sanity check
+#   review_save.sh            -> posts new findings for the PR in .pr/azdo-pr.json
+#   review_save.sh --selftest -> offline sanity check
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+SECRETS_FILE="$SCRIPT_DIR/profile-040-review/.secrets.env"
 API_VERSION="7.1"
+
+# Section headers group the commands below them, so the transcript reads as steps, not a wall of text.
+step() { echo -e "\n== $* ==" >&2; }
+
+load_secrets() {
+    [[ -f "$SECRETS_FILE" ]] || { echo "secrets file not found: $SECRETS_FILE" >&2; exit 1; }
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        [[ -z "${line// }" ]] && continue
+        export "$line"
+    done < "$SECRETS_FILE"
+}
 
 if [[ "${1:-}" == "--selftest" ]]; then
     test_url() {
@@ -41,9 +56,12 @@ if [[ "${1:-}" == "--selftest" ]]; then
     exit 0
 fi
 
-[[ -f .pr/azdo-pr.json ]] || { echo ".pr/azdo-pr.json not found -- run init-review first." >&2; exit 1; }
-[[ -f .pr/review.json ]] || { echo ".pr/review.json not found -- run the pr-review skill first." >&2; exit 1; }
-: "${AZURE_DEVOPS__PAT:?Missing PAT: set AZURE_DEVOPS__PAT env var.}"
+step "1/3  Resolve PR"
+
+[[ -f .pr/azdo-pr.json ]] || { echo "  .pr/azdo-pr.json not found -- run './review.sh init <pr-url>' on the host first." >&2; exit 1; }
+[[ -f .pr/review.json ]] || { echo "  .pr/review.json not found -- run the pr-review skill first." >&2; exit 1; }
+load_secrets
+: "${AZURE_DEVOPS__PAT:?Missing AZURE_DEVOPS__PAT in $SECRETS_FILE}"
 
 PR_URL="$(jq -r '.pr.url' .pr/azdo-pr.json)"
 
@@ -54,12 +72,16 @@ if [[ "$PR_URL" =~ ^https://dev\.azure\.com/([^/]+)/([^/]+)/_git/([^/]+)/pullreq
 elif [[ "$PR_URL" =~ ^https://([^./]+)\.visualstudio\.com/([^/]+)/_git/([^/]+)/pullrequest/([0-9]+) ]]; then
     ORG="${BASH_REMATCH[1]}"; PROJECT="${BASH_REMATCH[2]}"; REPO="${BASH_REMATCH[3]}"; PR_ID="${BASH_REMATCH[4]}"
 else
-    echo "not a recognized Azure DevOps PR URL: $PR_URL" >&2
+    echo "  not a recognized Azure DevOps PR URL: $PR_URL" >&2
     exit 1
 fi
+echo "  org=$ORG project=$PROJECT repo=$REPO pr=#$PR_ID" >&2
 
 urlencode() { jq -rn --arg s "$1" '$s|@uri'; }
 BASE="https://dev.azure.com/$(urlencode "$ORG")/$(urlencode "$PROJECT")/_apis/git/repositories/$(urlencode "$REPO")/pullRequests/$PR_ID"
+
+TOTAL="$(jq '.findings | length' .pr/review.json)"
+echo "  $TOTAL finding(s) in .pr/review.json" >&2
 
 # curl -f discards the response body on error, which is where Azure DevOps puts the actual
 # reason (e.g. missing PAT scope) -- capture it and print it instead of just the HTTP code.
@@ -76,23 +98,25 @@ azdo_curl() {
     printf '%s' "$body"
 }
 
-TOTAL="$(jq '.findings | length' .pr/review.json)"
-echo "PR #$PR_ID: $TOTAL finding(s) in .pr/review.json. Fetching current PR comments..."
+step "2/3  Fetch PR comments and diff against findings"
 
+echo "  GET $BASE/threads?api-version=$API_VERSION" >&2
 THREADS="$(azdo_curl "$BASE/threads?api-version=$API_VERSION")"
 EXISTING="$(jq -c '[.value[] | select(.isDeleted | not) | .comments[]
     | select((.isDeleted | not) and (.commentType != "system")) | .content]' <<<"$THREADS")"
-echo "Found $(jq 'length' <<<"$EXISTING") existing comment(s) on the PR."
+echo "  $(jq 'length' <<<"$EXISTING") existing comment(s) on the PR" >&2
 
 NEW_INDEXES="$(jq -c --argjson existing "$EXISTING" \
     '[.findings | to_entries[] | . as $e | select(($existing | index($e.value.text)) == null) | $e.key]' .pr/review.json)"
 COUNT="$(jq 'length' <<<"$NEW_INDEXES")"
-echo "$COUNT of $TOTAL finding(s) are new (not already posted)."
+echo "  $COUNT of $TOTAL finding(s) are new (not already posted)" >&2
 
 if [[ "$COUNT" -eq 0 ]]; then
-    echo "No new findings to post."
+    step "3/3  Nothing to post"
     exit 0
 fi
+
+step "3/3  Post new findings"
 
 for IDX in $(jq -c '.[]' <<<"$NEW_INDEXES"); do
     FINDING="$(jq -c ".findings[$IDX]" .pr/review.json)"
@@ -103,7 +127,7 @@ for IDX in $(jq -c '.[]' <<<"$NEW_INDEXES"); do
     [[ -n "$FILE" && "$FILE" != /* ]] && FILE="/$FILE"
     LINE="$(jq -r '.line // empty' <<<"$FINDING")"
 
-    echo "Posting finding [$IDX] ${FILE:+$FILE:$LINE }-- ${CONTENT:0:80}..."
+    echo "  [$IDX] ${FILE:+$FILE:$LINE }-- ${CONTENT:0:80}..." >&2
 
     if [[ -n "$FILE" && -n "$LINE" ]]; then
         BODY="$(jq -n --arg content "$CONTENT" --arg file "$FILE" --argjson line "$LINE" '
@@ -117,9 +141,10 @@ for IDX in $(jq -c '.[]' <<<"$NEW_INDEXES"); do
             {comments: [{parentCommentId: 0, content: $content, commentType: "text"}], status: "active"}')"
     fi
 
+    echo "  POST $BASE/threads?api-version=$API_VERSION" >&2
     azdo_curl -H "Content-Type: application/json" -X POST -d "$BODY" \
         "$BASE/threads?api-version=$API_VERSION" >/dev/null
-    echo "  -> posted."
+    echo "    -> posted" >&2
 done
 
-echo "Posted $COUNT new comment(s) to PR #$PR_ID."
+echo "  posted $COUNT new comment(s) to PR #$PR_ID" >&2
