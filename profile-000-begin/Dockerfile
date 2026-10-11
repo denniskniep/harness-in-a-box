@@ -148,8 +148,11 @@ RUN chown -R 1000:1000 /sandbox/
 USER 1000
 RUN /sandbox/.local/bin/claude plugin marketplace add anthropics/claude-plugins-official
 
-# Clean architecture / SOLID guidance skill -- baked in for every profile but
-# inert by default; only profile-050-go and profile-070-java re-activate it.
+# Clean architecture / SOLID guidance skill -- always-on base skill like
+# ponytail/security-guidance: baked in inert (deactivated below, same as every
+# other profile-installed plugin, so the image stays deterministic regardless
+# of which profiles are active), then unconditionally re-activated in
+# profile-999-end/entrypoint.sh since it isn't profile-gated.
 COPY --chown=1000:1000 skills/clean-architecture /sandbox/.claude/skills/clean-architecture
 RUN /sandbox/deactivate-skills.sh "clean-architecture"
 COPY --chown=1000:1000 hooks/clean-architecture-activate.sh /sandbox/.claude/hooks/clean-architecture-activate.sh

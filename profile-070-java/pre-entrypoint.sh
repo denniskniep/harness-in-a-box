@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-/sandbox/activate-skills.sh "clean-architecture"
-
 # OpenShell intercepts outbound TLS with its own CA (network policy enforcement)
 # JVM keeps its own separate cacerts store with no equivalent env var, so mvn/java fail
 # TLS validation (PKIX path building failed) without this. The CA is injected by OpenShell at

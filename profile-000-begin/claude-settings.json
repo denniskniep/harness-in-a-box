@@ -39,6 +39,31 @@
         ]
     },
     "hooks": {
+        "SessionStart": [
+            {
+                "matcher": "startup|resume|clear|compact",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/clean-architecture-activate.sh SessionStart",
+                        "timeout": 5,
+                        "statusMessage": "Loading clean-architecture guidance..."
+                    }
+                ]
+            }
+        ],
+        "SubagentStart": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/clean-architecture-activate.sh SubagentStart",
+                        "timeout": 5,
+                        "statusMessage": "Loading clean-architecture guidance..."
+                    }
+                ]
+            }
+        ],
         "Stop": [
             {
                 "hooks": [

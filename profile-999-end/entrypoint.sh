@@ -13,6 +13,11 @@ fi
 /sandbox/.local/bin/claude plugin enable security-guidance
 /sandbox/.local/bin/claude plugin enable ponytail
 
+# Clean architecture / SOLID guidance skill: same always-on treatment as the
+# plugins above (see profile-000-begin/Dockerfile) -- active in every sandbox
+# regardless of language profile, not just profile-050-go/profile-070-java.
+/sandbox/activate-skills.sh "clean-architecture"
+
 mkdir -p /sandbox/logs
 
 unset NODE_USE_ENV_PROXY
