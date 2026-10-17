@@ -3,6 +3,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
+# claude-local.sh is gitignored and optional, for env-specific setup (e.g. machine-local env vars).
+# Forwarded the same args claude.sh got (e.g. "--down") so it can tell a normal run from a teardown.
+if [ -f "$SCRIPT_DIR/claude-local.sh" ]; then
+    bash "$SCRIPT_DIR/claude-local.sh" "$@"
+fi
+
 # Any profile-<NNN>-<name>/applications/<app>/docker-compose*.y*ml is a
 # compose app bundled with that profile (e.g. profile-010-firecrawl's
 # firecrawl stack, profile-070-litefuse's observability stack,

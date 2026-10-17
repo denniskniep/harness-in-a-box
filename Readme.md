@@ -372,6 +372,10 @@ systemctl --user restart openshell-gateway
 
 Copy each `.md`'s variable list into a same-named file without the `.md` suffix (e.g. `profile-000-begin/.secrets.env.md` → `profile-000-begin/.secrets.env`) and fill in real values. Each line becomes a `--credential` (`.secrets.env`) or `--env` (`.env`) passed to `openshell provider create` / `openshell sandbox create`.
 
+### `claude-local.sh`
+
+`claude-local.sh`, if present next to `claude.sh`, is gitignored and executed as the very first thing `claude.sh` does — before the required-command checks — with the same args `claude.sh` was called with (e.g. `--down`), so it can tell a normal run from a teardown apart and manage its own long-lived processes accordingly. Use it for machine-specific setup that shouldn't be shared (e.g. generating/refreshing local secrets, bridging a local service into the sandbox's docker network).
+
 ## Running the sandbox
 
 From any directory you want to use claude run:
