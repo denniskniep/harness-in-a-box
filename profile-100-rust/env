@@ -1,0 +1,2 @@
+CARGO_HOME=/sandbox/.cargo
+RUSTUP_HOME=/sandbox/.rustup

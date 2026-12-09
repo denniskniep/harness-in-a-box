@@ -1,0 +1,46 @@
+{
+    "hooks": {
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/eslint-check.sh",
+                        "timeout": 200,
+                        "statusMessage": "Running eslint on the uncommitted JavaScript/TypeScript diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background eslint feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "eslint found issues"
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/tsc-check.sh",
+                        "timeout": 200,
+                        "statusMessage": "Running tsc --noEmit on the uncommitted TypeScript diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background tsc feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "tsc found type errors"
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/npm-audit-check.sh",
+                        "timeout": 200,
+                        "statusMessage": "Running npm audit on the uncommitted dependency diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background npm audit feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "npm audit found high/critical advisories"
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/semgrep-js-check.sh",
+                        "timeout": 220,
+                        "statusMessage": "Running semgrep on the uncommitted JavaScript/TypeScript diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background semgrep feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "semgrep found issues"
+                    }
+                ]
+            }
+        ]
+    }
+}

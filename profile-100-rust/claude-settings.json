@@ -1,0 +1,46 @@
+{
+    "hooks": {
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/cargo-clippy-check.sh",
+                        "timeout": 240,
+                        "statusMessage": "Running cargo clippy on the uncommitted Rust diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background cargo clippy feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "cargo clippy found issues"
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/cargo-audit-check.sh",
+                        "timeout": 180,
+                        "statusMessage": "Running cargo audit (RustSec) on the uncommitted Rust diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background cargo audit feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "cargo audit found vulnerable dependencies"
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/semgrep-rust-check.sh",
+                        "timeout": 200,
+                        "statusMessage": "Running semgrep on the uncommitted Rust diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background semgrep feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "semgrep found issues"
+                    },
+                    {
+                        "type": "command",
+                        "command": "/sandbox/.claude/hooks/cargo-mutants-check.sh",
+                        "timeout": 300,
+                        "statusMessage": "Running cargo mutants mutation testing on the uncommitted diff...",
+                        "asyncRewake": true,
+                        "rewakeMessage": "Background cargo mutants mutation-testing feedback — address or acknowledge the findings below, then continue with the user's original request or continue waiting for their reply. This is supplementary, not a replacement for your previous response:",
+                        "rewakeSummary": "cargo mutants found missed mutants"
+                    }
+                ]
+            }
+        ]
+    }
+}

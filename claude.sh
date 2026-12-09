@@ -3,21 +3,62 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
-# claude-local.sh is gitignored and optional, for env-specific setup (e.g. machine-local env vars).
-# Forwarded the same args claude.sh got (e.g. "--down") so it can tell a normal run from a teardown.
-if [ -f "$SCRIPT_DIR/claude-local.sh" ]; then
-    bash "$SCRIPT_DIR/claude-local.sh" "$@"
+# Escape hatch: `claude.sh docker-vm <args>` is docker-vm.sh, run from
+# the same cwd (its workdir key), with no launcher setup or host-tool gate
+# (the VM script checks only what its own command needs).
+if [ "${1:-}" = "docker-vm" ]; then
+    shift
+    exec "$SCRIPT_DIR/docker-vm.sh" "$@"
 fi
+
+# --help must work even when the host tools below are missing.
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "help" ]; then
+    cat <<'EOF'
+Usage: claude.sh [command] [options]
+
+Launch Claude Code in an OpenShell sandbox for the current workdir.
+
+Commands:
+  (no command)        Build the image and start a new sandbox session
+  help                Show this help
+  down [--all]        Delete this workdir's sandboxes/providers and stop its Docker VM
+                      (--all: every workdir's, plus all profile compose apps)
+  connect [sandbox]   Open another shell into a running sandbox; the name picks one when this workdir has several
+  ls [--all]          List this workdir's sandboxes (--all: every workdir) as a table
+  init                Scaffold a workdir .sandbox/ with example optional config files
+  use-vm              Switch the OpenShell gateway to the microVM compute driver
+  use-docker          Switch the OpenShell gateway to the Docker compute driver
+  docker-vm <args>    Run docker-vm.sh directly
+
+Options:
+  --forward <port>    Forward an extra port from the sandbox (repeatable)
+  --<profile>         Activate the profile-<NNN>-<profile> profile (e.g. --firecrawl)
+
+Profiles can also be activated via a workdir .sandbox/config.yaml `profiles:` list.
+EOF
+    exit 0
+fi
+
+# Per-run temp dir, exported so .profile-local/pre-claude.sh can drop generated files into it; removed on exit.
+CLAUDE_RUN_TMP="$(mktemp -d)"
+export CLAUDE_RUN_TMP
+trap 'rm -rf "$CLAUDE_RUN_TMP"' EXIT
+
+# Optional machine-local profile (gitignored): .profile-local/ is a full
+# profile directory (same files as profile-<NNN>-<name>/) that is always
+# active, so it never needs a flag. It joins the normal pipeline right after
+# "begin". (Its down-claude.sh still runs on --down --all; see below.)
+LOCAL_PROFILE_DIR="$SCRIPT_DIR/.profile-local"
 
 # Any profile-<NNN>-<name>/applications/<app>/docker-compose*.y*ml is a
 # compose app bundled with that profile (e.g. profile-010-firecrawl's
 # firecrawl stack, profile-070-litefuse's observability stack,
 # profile-060-ntfy's notification-bridge stack): started automatically when
-# the profile is active, and always stopped by --down regardless of which
-# profiles are active for that invocation. No profile-specific wiring needed
-# beyond dropping the compose file in place.
+# the profile is active, and stopped by --down --all regardless of which
+# profiles are active for that invocation (plain --down leaves them running).
+# No profile-specific wiring needed beyond dropping the compose file in place.
 find_all_profile_compose_files() {
-    find "$SCRIPT_DIR"/profile-*/applications -mindepth 2 -maxdepth 2 -type f \( -name 'docker-compose*.yaml' -o -name 'docker-compose*.yml' \) 2>/dev/null
+    find "$SCRIPT_DIR"/profile-*/applications "$LOCAL_PROFILE_DIR"/applications -mindepth 2 -maxdepth 2 -type f \( -name 'docker-compose*.yaml' -o -name 'docker-compose*.yml' \) 2>/dev/null
 }
 find_profile_compose_files() {
     find "$1/applications" -mindepth 2 -maxdepth 2 -type f \( -name 'docker-compose*.yaml' -o -name 'docker-compose*.yml' \) 2>/dev/null
@@ -47,31 +88,171 @@ WORKDIR_HASH="$(pwd | sha256sum | cut -c1-8)"
 WORKDIR_NAME="$PROJECT_NAME-$WORKDIR_HASH"
 VOLUME_NAME="claude-projects-$WORKDIR_NAME"
 
-if [ "${1:-}" = "--down" ]; then
+# ls [--all]: table of this launcher's sandboxes for this workdir, or every
+# workdir with --all. Status is the gateway phase (Ready/Completed/Error/...);
+# profiles come from the per-profile `profile.<name>` labels set at create time
+# (begin/end omitted there); ports come from the gateway's live forward list,
+# so ad-hoc/additional forwards show up too.
+if [ "${1:-}" = "ls" ]; then
+    LS_PREFIX="${SBX_PREFIX}${WORKDIR_HASH}-"
+    [ "${2:-}" = "--all" ] && LS_PREFIX="$SBX_PREFIX"
+    if ! SANDBOX_JSON="$(openshell sandbox list -o json 2>/dev/null)"; then
+        echo "Error: could not list sandboxes (openshell sandbox list failed)" >&2
+        exit 1
+    fi
+    ROWS="$(printf '%s' "$SANDBOX_JSON" | jq -r --arg prefix "$LS_PREFIX" '
+        (.sandboxes // [])[]
+        | select(.name | startswith($prefix))
+        | (.labels // {}) as $l
+        | ([$l | keys[] | select(startswith("profile.")) | ltrimstr("profile.")] | sort | join(".")) as $profiles
+        | [.name, (.phase // "-"), ($l["workdir"] // "-"), (if $profiles == "" then "-" else $profiles end)]
+        | @tsv
+    ')"
+    if [ -z "$ROWS" ]; then
+        echo "No sandboxes."
+        exit 0
+    fi
+
+    declare -A FWD_PORTS=()
+    FORWARD_JSON="$(openshell forward list -o json 2>/dev/null || true)"
+    if [ -n "$FORWARD_JSON" ]; then
+        # tolerate either a bare array or a {forwards:[...]} envelope
+        while IFS=$'\t' read -r fwd_sbx fwd_port; do
+            [ -z "$fwd_sbx" ] && continue
+            FWD_PORTS["$fwd_sbx"]="${FWD_PORTS[$fwd_sbx]:+${FWD_PORTS[$fwd_sbx]},}$fwd_port"
+        done < <(printf '%s' "$FORWARD_JSON" | jq -r '
+            (if type == "array" then . else (.forwards // []) end)[]
+            | select(.alive != false)
+            | [.sandbox, (.port | tostring)] | @tsv
+        ' | sort -t$'\t' -k1,1 -k2,2n)
+    fi
+
+    {
+        printf 'NAME\tSTATUS\tWORKDIR\tPROFILES\tPORT-FORWARDS\n'
+        while IFS=$'\t' read -r sbx_name sbx_phase sbx_workdir sbx_profiles; do
+            [ -z "$sbx_name" ] && continue
+            printf '%s\t%s\t%s\t%s\t%s\n' "$sbx_name" "$sbx_phase" "$sbx_workdir" "${sbx_profiles//./,}" "${FWD_PORTS[$sbx_name]:--}"
+        done <<< "$ROWS"
+    } | if command -v column >/dev/null 2>&1; then column -t -s $'\t'; else cat; fi
+    exit 0
+fi
+
+# --use-vm / --use-docker: point the gateway at the microVM or Docker compute
+# driver (see Readme "Use VM Driver"), validate, restart it, and exit.
+# shortcut: yq rewrites the toml without its comments (a .bak is kept), fine
+# for this small file; the VM tables only get defaults if missing.
+switch_compute_driver() {
+    local driver="$1" cfg="${OPENSHELL_GATEWAY_CONFIG:-$HOME/.config/openshell/gateway.toml}"
+    if [ ! -f "$cfg" ]; then
+        echo "Error: gateway config not found: $cfg (see Readme 'Enable driver config and bind mounts')" >&2
+        exit 1
+    fi
+    cp "$cfg" "$cfg.bak"
+    DRIVER="$driver" yq -p toml -o toml -i '.openshell.gateway.compute_driver = strenv(DRIVER)' "$cfg"
+    # claude.sh passes its mounts via --driver-config-json, which the driver
+    # ignores/rejects unless these three are set (see Readme).
+    DRIVER="$driver" yq -p toml -o toml -i '
+        .openshell.drivers[strenv(DRIVER)].allow_driver_config = true |
+        .openshell.drivers[strenv(DRIVER)].enable_bind_mounts = true |
+        .openshell.drivers[strenv(DRIVER)].resource_admission.enabled = false' "$cfg"
+    if [ "$driver" = "vm" ]; then
+        yq -p toml -o toml -i '
+            .openshell.drivers.vm.mem_mib = (.openshell.drivers.vm.mem_mib // 4096) |
+            .openshell.drivers.vm.vcpus = (.openshell.drivers.vm.vcpus // 2) |
+            .openshell.drivers.vm.default_image = (.openshell.drivers.vm.default_image // "ghcr.io/nvidia/openshell-community/sandboxes/base:fffb6b2") |
+            .openshell.drivers.vm.bootstrap_image = (.openshell.drivers.vm.bootstrap_image // "ghcr.io/nvidia/openshell-community/sandboxes/base:fffb6b2")' "$cfg"
+    fi
+    if ! openshell-gateway config preflight --path "$cfg"; then
+        mv "$cfg.bak" "$cfg"
+        echo "Error: preflight failed, restored previous $cfg" >&2
+        exit 1
+    fi
+    systemctl --user restart openshell-gateway
+    echo "Gateway now uses the '$driver' compute driver."
+}
+case "${1:-}" in
+    --use-vm|use-vm) switch_compute_driver vm; exit 0 ;;
+    --use-docker|use-docker) switch_compute_driver docker; exit 0 ;;
+esac
+
+if [ "${1:-}" = "--down" ] || [ "${1:-}" = "down" ]; then
+    # Plain `down` tears down this workdir only (its sandboxes/providers and
+    # its Docker VM); `down --all` additionally stops every other workdir's
+    # sandboxes/providers/VM, then all profile compose apps and down hooks.
+    DOWN_ALL=0
+    [ "${2:-}" = "--all" ] && DOWN_ALL=1
+
     if ! docker ps &>/dev/null; then
         echo "Error: docker daemon is not accessible (docker ps failed)" >&2
         exit 1
     fi
 
-    mapfile -t SANDBOXES < <(openshell sandbox list -o json 2>/dev/null | jq -r --arg prefix "$SBX_PREFIX" '.[].name | select(startswith($prefix))')
+    DOWN_PREFIX="$SBX_PREFIX"
+    [ "$DOWN_ALL" -eq 0 ] && DOWN_PREFIX="${SBX_PREFIX}${WORKDIR_HASH}-"
+
+    mapfile -t SANDBOXES < <(openshell sandbox list -o json 2>/dev/null | jq -r --arg prefix "$DOWN_PREFIX" '(.sandboxes // [])[].name | select(startswith($prefix))')
     for s in "${SANDBOXES[@]}"; do
         echo "Deleting sandbox '$s'..."
         openshell sandbox delete "$s"
     done
 
-    mapfile -t PROVIDERS < <(openshell provider list -o json 2>/dev/null | jq -r --arg prefix "$SBX_PREFIX" '.[].name | select(startswith($prefix))')
+    mapfile -t PROVIDERS < <(openshell provider list -o json 2>/dev/null | jq -r --arg prefix "$DOWN_PREFIX" '(.providers // [])[].name | select(startswith($prefix))')
     for p in "${PROVIDERS[@]}"; do
         echo "Deleting provider '$p'..."
         openshell provider delete "$p"
     done
 
-    while IFS= read -r compose_file; do
-        [ -z "$compose_file" ] && continue
-        echo "Stopping $(basename "$(dirname "$compose_file")")..."
-        docker compose -f "$compose_file" down -v
-    done < <(find_all_profile_compose_files)
+    if [ "$DOWN_ALL" -eq 1 ]; then
+        "$SCRIPT_DIR/docker-vm.sh" down --all ||
+            echo "Warning: could not stop every Docker VM" >&2
+    else
+        "$SCRIPT_DIR/docker-vm.sh" down --workdir "$PWD" ||
+            echo "Warning: could not stop this workdir's Docker VM" >&2
+    fi
+
+    if [ "$DOWN_ALL" -eq 1 ]; then
+        # Optional down-claude.sh hooks: run on the host for every profile
+        # found on disk -- like the compose apps below, regardless of which
+        # profiles were active -- so a profile can release long-lived host
+        # resources. .profile-local/ first, then profile-*/ ascending,
+        # workdir's .sandbox/ last; each hook must be idempotent.
+        for down_dir in "$LOCAL_PROFILE_DIR" "$SCRIPT_DIR"/profile-* "$PWD/.sandbox"; do
+            [ -f "$down_dir/down-claude.sh" ] && bash "$down_dir/down-claude.sh"
+        done
+
+        while IFS= read -r compose_file; do
+            [ -z "$compose_file" ] && continue
+            echo "Stopping $(basename "$(dirname "$compose_file")")..."
+            docker compose -f "$compose_file" down -v
+        done < <(find_all_profile_compose_files)
+    fi
 
     exit 0
+fi
+
+# --connect: open another interactive shell into this workdir's already
+# running sandbox instead of creating a new one. exec starts a fresh shell
+# (no SSH/editor setup) in the same container and workdir; with more than one
+# instance for this workdir, pass the sandbox name to pick one.
+if [ "${1:-}" = "--connect" ] || [ "${1:-}" = "connect" ]; then
+    CONNECT_NAME="${2:-}"
+    if [ -z "$CONNECT_NAME" ]; then
+        mapfile -t WORKDIR_SANDBOXES < <(openshell sandbox list -o json 2>/dev/null | jq -r --arg prefix "${SBX_PREFIX}${WORKDIR_HASH}-" '(.sandboxes // [])[].name | select(startswith($prefix))')
+        if [ ${#WORKDIR_SANDBOXES[@]} -eq 0 ]; then
+            echo "Error: no running sandbox for this workdir (start one with claude.sh first)" >&2
+            exit 1
+        fi
+        if [ ${#WORKDIR_SANDBOXES[@]} -gt 1 ]; then
+            echo "Error: multiple running sandboxes for this workdir, pass one to connect:" >&2
+            printf '  claude.sh connect %s\n' "${WORKDIR_SANDBOXES[@]}" >&2
+            exit 1
+        fi
+        CONNECT_NAME="${WORKDIR_SANDBOXES[0]}"
+    fi
+    # exec skips the EXIT trap above, so remove the (unused) per-run tmp dir.
+    rm -rf "$CLAUDE_RUN_TMP"
+    exec openshell sandbox exec -n "$CONNECT_NAME" --tty \
+        --workdir "/sandbox/development/$PROJECT_NAME" -- /bin/bash
 fi
 
 WORKDIR="$(pwd)"
@@ -84,7 +265,7 @@ WORKDIR="$(pwd)"
 # is inert -- comments/no-op content showing the syntax, nothing that changes
 # sandbox behavior -- and only written if missing, so re-running --init never
 # clobbers customizations. Also creates a starter .gitignore if missing.
-if [ "${1:-}" = "--init" ]; then
+if [ "${1:-}" = "--init" ] || [ "${1:-}" = "init" ]; then
     SANDBOX_DIR="$WORKDIR/.sandbox"
     mkdir -p "$SANDBOX_DIR"
 
@@ -137,6 +318,28 @@ EOF
 #         access: full
 #     binaries:
 #       - path: /usr/bin/my-cli
+#
+# Fine-grained HTTP example: replace `access: full` with a `rules:` list to
+# allow only specific method/path combinations. `path` is a glob (`**` matches
+# any suffix); any request not matched by an `allow` rule is denied.
+#
+# network_policies:
+#   my_api:
+#     name: my-api
+#     endpoints:
+#       - host: $MY_SERVICE_HOST
+#         port: 443
+#         protocol: rest
+#         enforcement: enforce
+#         rules:
+#           - allow:
+#               method: GET
+#               path: "/api/v1/**"
+#           - allow:
+#               method: POST
+#               path: "/api/v1/items"
+#     binaries:
+#       - path: /usr/bin/curl
 EOF
 
     create_if_missing "$SANDBOX_DIR/config.yaml" <<'EOF' || true
@@ -192,6 +395,17 @@ set -euo pipefail
 EOF
     then chmod +x "$SANDBOX_DIR/pre-claude.sh"; fi
 
+    if create_if_missing "$SANDBOX_DIR/down-claude.sh" <<'EOF'
+#!/usr/bin/env bash
+# Runs on the HOST (not in the sandbox) on `claude.sh --down`, before bundled
+# compose apps are stopped. Use to release long-lived host resources set up by
+# pre-claude.sh. Must be idempotent (it runs regardless of active profiles).
+set -euo pipefail
+
+# rm -f "$(dirname "${BASH_SOURCE[0]}")/data.json"
+EOF
+    then chmod +x "$SANDBOX_DIR/down-claude.sh"; fi
+
     if create_if_missing "$SANDBOX_DIR/pre-entrypoint.sh" <<'EOF'
 #!/usr/bin/env bash
 # Layered onto the image and run inside the sandbox before the main shell.
@@ -199,7 +413,7 @@ EOF
 # container-start setup.
 set -euo pipefail
 
-# /sandbox/.local/bin/claude plugin enable my-plugin
+# /sandbox/enable-plugin.sh my-plugin
 # /sandbox/activate-skills.sh "my-skill"
 EOF
     then chmod +x "$SANDBOX_DIR/pre-entrypoint.sh"; fi
@@ -315,9 +529,13 @@ curl -fsSL https://example.com/data.json -o "$(dirname "${BASH_SOURCE[0]}")/data
 ### `pre-entrypoint.sh` (executable)
 Layered onto the image and run inside the sandbox before the main shell. Use
 to re-enable a plugin `profile-999-end` disabled, or other one-time
-container-start setup.
+container-start setup. `claude plugin enable` fails on an already-enabled
+plugin, which would abort this script under `set -e` since it may run more
+than once against the same container state -- use `/sandbox/enable-plugin.sh`
+instead, which treats "already enabled" as success but still propagates any
+other failure.
 ```bash
-/sandbox/.local/bin/claude plugin enable my-plugin
+/sandbox/enable-plugin.sh my-plugin
 /sandbox/activate-skills.sh "my-skill"
 ```
 
@@ -368,7 +586,9 @@ fi
 # treats ${PROFILES[0]} (always "begin") as the seed and merges everything
 # after it. profile-999-end/ finalizes the image (disables all baked-in
 # plugins). The workdir's own .sandbox/ dir (see below) is treated the same
-# way as "profile-998-workdir" -- always on, sorted right before end. No
+# way as "profile-998-workdir" -- always on, sorted right before end. The
+# gitignored .profile-local/ dir is the same deal: always on, named "local",
+# added right after begin so it overrides the base but no repo profile. No
 # other profile may use number 998 or higher.
 validate_port() {
     local port="$1" ctx="${2:-}"
@@ -420,6 +640,10 @@ add_profile() {
 }
 
 add_profile "begin"
+
+# The gitignored .profile-local/ dir is always active as profile "local",
+# right after begin so its files override the base but nothing else.
+[ -d "$LOCAL_PROFILE_DIR" ] && add_profile "local" "$LOCAL_PROFILE_DIR"
 
 # --forward <port> forwards an extra port from the sandbox, unioned below with
 # any ports listed in config.yaml `ports:` arrays. Every other flag is treated
@@ -474,6 +698,41 @@ for name in "${PROFILES[@]}"; do
     done < <(find_profile_compose_files "${PROFILE_DIR_OF[$name]}")
 done
 
+# Resolve every active profile's config.yaml `mounts:` blocks (the workdir's
+# own .sandbox/config.yaml counts as a profile) into TSV `source<TAB>target`
+# lines. A relative `source` resolves against the directory containing that
+# config.yaml (same convention as `upload`); `target` is absolute, resolved
+# under /sandbox/development/ when relative, or defaults to
+# /sandbox/development/<source-folder-name>. Computed and exported before any
+# pre-claude.sh runs so profiles that must mirror these host paths into their
+# own environment (profile-090-docker's microVM) share exactly the same set.
+resolve_mounts() {
+    local name yaml_file base_dir tsv src tgt
+    for name in "${PROFILES[@]}"; do
+        yaml_file="${PROFILE_DIR_OF[$name]}/config.yaml"
+        base_dir="${PROFILE_DIR_OF[$name]}"
+        [ -f "$yaml_file" ] || continue
+        tsv="$(yq -o=tsv '(.mounts // [])[] | [.source, (.target // "")]' "$yaml_file")"
+        while IFS=$'\t' read -r src tgt; do
+            [ -z "$src" ] && continue
+            [[ "$src" = /* ]] || src="$base_dir/$src"
+            if [ ! -e "$src" ]; then
+                echo "Error: mount source not found: $src" >&2
+                exit 1
+            fi
+            src="$(realpath -m "$src")"
+            if [ -z "$tgt" ]; then
+                tgt="/sandbox/development/$(basename "$src")"
+            elif [[ "$tgt" != /* ]]; then
+                tgt="/sandbox/development/$tgt"
+            fi
+            printf '%s\t%s\n' "$src" "$tgt"
+        done <<< "$tsv"
+    done
+}
+CLAUDE_BIND_MOUNTS="$(resolve_mounts)"
+export CLAUDE_BIND_MOUNTS
+
 # Optional pre-claude.sh scripts, run on the host (not in the sandbox) before
 # any other setup: each active profile may provide one
 # (profile-<NNN>-<name>/pre-claude.sh, run in profile order), and the workdir
@@ -484,6 +743,20 @@ for name in "${PROFILES[@]}"; do
     script="${PROFILE_DIR_OF[$name]}/pre-claude.sh"
     [ -f "$script" ] && bash "$script"
 done
+
+# Optional per-run overlay generated by any pre-claude.sh in this run's temp
+# dir ($CLAUDE_RUN_TMP/profile): the same file set as a profile dir (env/.env,
+# config.yaml, policy.yaml, uploads, ...), active for this run only. Placed
+# after the workdir profile and before "end" so it can inject values that only
+# exist at runtime (e.g. dynamically allocated ports). "end" stays last.
+if [ -d "$CLAUDE_RUN_TMP/profile" ]; then
+    have_run=0
+    for name in "${PROFILES[@]}"; do [ "$name" = "run" ] && have_run=1; done
+    if [ "$have_run" = 0 ]; then
+        PROFILES=("${PROFILES[@]:0:${#PROFILES[@]}-1}" "run" "${PROFILES[@]: -1}")
+        PROFILE_DIR_OF["run"]="$CLAUDE_RUN_TMP/profile"
+    fi
+fi
 
 # ${PROFILES[0]} is always "begin" (added first, above) -- its .secrets.env
 # and .env are the base files, purely by position, checked here for a
@@ -498,15 +771,30 @@ PROVIDER_NAME="$SANDBOX_NAME"
 # session ends; the provider has no such flag, so clean it up here instead.
 # Also attempt sandbox delete as a fallback in case --no-keep didn't fire
 # (e.g. the script is killed before the session starts).
-PROCESSED_UPLOADS=()
+# Every exit-time cleanup step lives in this one function/trap -- `trap EXIT`
+# replaces rather than stacks, so any later `trap ... EXIT` in this script
+# would silently drop everything registered here, including the provider
+# delete (this previously happened via the temp provider-profile file's own
+# trap below, which clobbered this one and left $PROVIDER_NAME never deleted).
+FORWARD_PID=""
+EXTRA_PORTS=()
 cleanup() {
+    rm -rf "$CLAUDE_RUN_TMP"
     [ -n "${TMP_POLICY:-}" ] && rm -f "$TMP_POLICY"
     [ -n "${TMP_SETTINGS:-}" ] && rm -f "$TMP_SETTINGS"
-    [ -n "${TMP_BASE_DOCKERFILE_DIR:-}" ] && rm -rf "$TMP_BASE_DOCKERFILE_DIR"
     [ -n "${PRE_ENTRYPOINT_CTX:-}" ] && rm -rf "$PRE_ENTRYPOINT_CTX"
-    for f in "${PROCESSED_UPLOADS[@]}"; do rm -f "$f"; done
-    #openshell sandbox delete "$SANDBOX_NAME" 2>/dev/null || true
-    openshell provider delete "$PROVIDER_NAME" 2>/dev/null || true
+    [ -n "${PROFILE_FILE:-}" ] && rm -f "$PROFILE_FILE"
+    [ -n "${UPLOAD_STAGING_DIR:-}" ] && rm -rf "$UPLOAD_STAGING_DIR"
+    # --no-keep (see sandbox create below) deletes the sandbox when the
+    # session ends; the provider has no such flag, so clean it up here
+    # instead. Also attempt sandbox delete as a fallback in case --no-keep
+    # didn't fire (e.g. the script is killed before the session starts).
+    [ -n "${FORWARD_PID:-}" ] && kill "$FORWARD_PID" 2>/dev/null
+    for port in "${EXTRA_PORTS[@]}"; do
+        openshell forward stop "$port" "$SANDBOX_NAME" >/dev/null 2>&1 || true
+    done
+    openshell sandbox delete "$SANDBOX_NAME" >/dev/null 2>&1 || true
+    openshell provider delete "$PROVIDER_NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -521,22 +809,38 @@ for name in "${PROFILES[@]}"; do
 done
 
 CREDENTIAL_ARGS=()
+CREDENTIAL_KEYS=()
+
 for f in "${SECRETS_FILES[@]}"; do
     [ -f "$f" ] || continue
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ "$line" =~ ^[[:space:]]*# ]] && continue
         [[ -z "${line// }" ]] && continue
+
+        # tolerate "export KEY=value" and CRLF line endings
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"   # trim leading whitespace
+        line="${line#export }"
+
+        if [[ "$line" != *=* ]]; then
+            echo "Error: '$line' in $f is not KEY=VALUE" >&2
+            exit 1
+        fi
+
+        key="${line%%=*}"
+        key="${key//[[:space:]]/}"
+        if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "Error: invalid credential name '$key' in $f" >&2
+            exit 1
+        fi
+
         CREDENTIAL_ARGS+=(--credential "$line")
+        CREDENTIAL_KEYS+=("$key")
     done < "$f"
 done
 
 if [ ${#CREDENTIAL_ARGS[@]} -eq 0 ]; then
-    echo "Error: no credentials found in $SECRETS_FILE" >&2
-    exit 1
-fi
-
-if [ ! -f "$ENV_FILE" ]; then
-    echo "Error: env file not found: $ENV_FILE" >&2
+    echo "Error: no credentials found in ${SECRETS_FILES[*]}" >&2
     exit 1
 fi
 
@@ -557,8 +861,42 @@ for f in "${ENV_FILES[@]}"; do
     done < "$f"
 done
 
+SUFFIX="$(date +%s)-$$"
+PROFILE_ID="profile-tmp-${SUFFIX}"
+PROVIDER_NAME="${PROVIDER_NAME:-provider-tmp-${SUFFIX}}"
+
+# de-duplicate keys, keep order
+mapfile -t UNIQUE_KEYS < <(printf '%s\n' "${CREDENTIAL_KEYS[@]}" | awk '!seen[$0]++')
+ENV_VARS_YAML="$(printf '%s, ' "${UNIQUE_KEYS[@]}")"
+ENV_VARS_YAML="${ENV_VARS_YAML%, }"
+
+PROFILE_FILE="$(mktemp --suffix=.yaml)"
+
+cat > "$PROFILE_FILE" <<EOF
+id: ${PROFILE_ID}
+display_name: ${PROFILE_ID}
+description: Static API key
+category: other
+credentials:
+  - name: api_key
+    env_vars: [${ENV_VARS_YAML}]
+    required: true
+EOF
+
+echo "Importing profile '$PROFILE_ID' (env vars: ${UNIQUE_KEYS[*]})..."
+# NOTE: verify the exact subcommand/flags for your openshell version
+openshell provider profile import --file "$PROFILE_FILE" || {
+    echo "Error: profile import failed" >&2
+    exit 1
+}
+
+
 echo "Configuring provider '$PROVIDER_NAME'..."
-openshell provider create --name "$PROVIDER_NAME" --type generic "${CREDENTIAL_ARGS[@]}"
+openshell provider create \
+    --name "$PROVIDER_NAME" \
+    --type "$PROFILE_ID" \
+    "${CREDENTIAL_ARGS[@]}"
+
 
 # Create (or reuse) a named volume for persisting .claude/projects across runs.
 if ! docker volume inspect "$VOLUME_NAME" &>/dev/null; then
@@ -566,8 +904,13 @@ if ! docker volume inspect "$VOLUME_NAME" &>/dev/null; then
     docker volume create "$VOLUME_NAME"
 fi
 
+# The VM driver only accepts bind mounts (no named volumes), so it gets a host
+# dir instead, outside /tmp (see UPLOAD_STAGING_BASE below for why).
+PROJECTS_BIND_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-sandbox/$VOLUME_NAME"
+mkdir -p "$PROJECTS_BIND_DIR"
+
 # Docker volumes default to root:root ownership, which the sandbox user cannot write to.
-docker run --rm -v "$VOLUME_NAME:/mnt" alpine:3.24.1 chown -R 1000:1000 /mnt
+docker run --rm -v "$VOLUME_NAME:/mnt" -v "$PROJECTS_BIND_DIR:/mnt-bind" alpine:3.24.1 chown -R 1000:1000 /mnt /mnt-bind
 
 # Replace $VAR placeholders in a file with values from ENV_FILES. Values are
 # sed-escaped (backslash, ampersand, and the `|` delimiter) so file content
@@ -615,19 +958,41 @@ for name in "${PROFILES[@]:1}"; do
     merge_network_policies "${PROFILE_DIR_OF[$name]}/policy.yaml"
 done
 
+inject_credential_binding() {
+    local policy_file="$1"
+    [ -n "${PROVIDER_NAME:-}" ] || { echo "PROVIDER_NAME not set" >&2; return 1; }
+    export PROVIDER_NAME
+
+    yq -i '
+      (.network_policies[]?.endpoints[]?
+        | select((.protocol // "") | test("^(rest|websocket|graphql|mcp|json-rpc)$"))
+        | select(has("credential_binding") | not))
+      |= . + {"credential_binding": {"provider": strenv(PROVIDER_NAME)}}
+    ' "$policy_file"
+}
+
 replace_env_vars "$TMP_POLICY"
+inject_credential_binding "$TMP_POLICY"
 
 # Parse `upload` lists ({source, target} pairs) from each active profile's
 # profile-<NNN>-<name>/config.yaml (the workdir's own .sandbox/ counts as a
-# profile here too) into --upload args. URL sources are downloaded into
-# .sandbox/.cache (gitignored) and reused on later runs; local sources are
-# uploaded as-is, resolved relative to the directory containing their
-# config.yaml if not absolute. An upload item may set `replaceEnvVars: true`
-# to substitute $VAR placeholders in its content from the gathered ENV_FILES
-# before upload (same substitution used for the policy file below).
-# --no-git-ignore is passed on sandbox create so git-tracked local sources upload verbatim
-# instead of going through openshell's gitignore-aware archive transfer.
-UPLOAD_ARGS=()
+# profile here too) into files staged under UPLOAD_STAGING_DIR, mirroring
+# each entry's absolute target path (e.g. target /sandbox/foo lands at
+# UPLOAD_STAGING_DIR/sandbox/foo). UPLOAD_STAGING_DIR is bind-mounted into
+# the sandbox at /sandbox/.upload-staging (see DRIVER_MOUNTS_ARR below); since
+# `sandbox create` doesn't allow --upload alongside a trailing command,
+# entrypoint.sh copies everything under that mount to its real target path
+# before anything else runs. URL sources are downloaded into .sandbox/.cache
+# (gitignored) and reused on later runs; local sources are copied as-is,
+# resolved relative to the directory containing their config.yaml if not
+# absolute. An upload item may set `replaceEnvVars: true` to substitute $VAR
+# placeholders in its content from the gathered ENV_FILES before staging
+# (same substitution used for the policy file below).
+# Not under /tmp: openshell-gateway runs with systemd PrivateTmp=true, so it
+# can't see host /tmp and fails the bind mount ("bind source path does not exist").
+UPLOAD_STAGING_BASE="${XDG_RUNTIME_DIR:-$HOME/.cache}"
+mkdir -p "$UPLOAD_STAGING_BASE"
+UPLOAD_STAGING_DIR="$(mktemp -d -p "$UPLOAD_STAGING_BASE" claude-upload.XXXXXX)"
 UPLOAD_CACHE_DIR="$WORKDIR/.sandbox/.cache"
 
 collect_uploads() {
@@ -637,6 +1002,11 @@ collect_uploads() {
 
     while IFS=$'\t' read -r src tgt replace_vars; do
         [ -z "$src" ] && continue
+        if [[ "$tgt" != /* ]]; then
+            echo "Error: upload target must be absolute: '$tgt' (source: $src)" >&2
+            exit 1
+        fi
+
         if [[ "$src" =~ ^https?:// ]]; then
             mkdir -p "$UPLOAD_CACHE_DIR"
             cached="$UPLOAD_CACHE_DIR/$(echo -n "$src" | sha256sum | cut -c1-16)"
@@ -653,21 +1023,23 @@ collect_uploads() {
             fi
         fi
 
-        if [ "$replace_vars" = "true" ]; then
-            local processed; processed="$(mktemp)"
-            cp "$src" "$processed"
-            replace_env_vars "$processed"
-            PROCESSED_UPLOADS+=("$processed")
-            src="$processed"
-        fi
+        local dest="$UPLOAD_STAGING_DIR$tgt"
+        mkdir -p "$(dirname "$dest")"
+        cp "$src" "$dest"
 
-        UPLOAD_ARGS+=(--upload "$src:$tgt")
+        if [ "$replace_vars" = "true" ]; then
+            replace_env_vars "$dest"
+        fi
     done <<< "$tsv"
 }
 
 for name in "${PROFILES[@]}"; do
     collect_uploads "${PROFILE_DIR_OF[$name]}/config.yaml" "${PROFILE_DIR_OF[$name]}"
 done
+
+# The sandbox user (UID 1000) needs read access to staged files regardless of
+# host ownership/umask -- same reasoning as the volume chown above.
+chmod -R a+rX "$UPLOAD_STAGING_DIR"
 
 # A profile requests a GPU-enabled sandbox by setting `requireGPU: true` in
 # its config.yaml (workdir's .sandbox/config.yaml included); --gpu is passed
@@ -692,7 +1064,20 @@ add_port() {
     local port="$1"
     [ -n "${PORTS_SEEN[$port]:-}" ] && return
     PORTS_SEEN["$port"]=1
-    PORT_ARGS+=(--forward "$port")
+    # Forwards bind the host's 127.0.0.1. Skip a port already in use there
+    # rather than letting `sandbox create` fail (or the background extra-port
+    # loop below fail silently) after the image build.
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        echo "⚠️  Host port '$port' is already in use; not forwarding it (forwarded ports listen on 127.0.0.1)" >&2
+        return
+    fi
+    # `sandbox create` accepts --forward only once: the first port rides on it,
+    # the rest are added with `openshell forward start` once the sandbox is up.
+    if [ ${#PORT_ARGS[@]} -eq 0 ]; then
+        PORT_ARGS+=(--forward "$port")
+    else
+        EXTRA_PORTS+=("$port")
+    fi
 }
 for name in "${PROFILES[@]}"; do
     cfg="${PROFILE_DIR_OF[$name]}/config.yaml"
@@ -714,8 +1099,9 @@ done
 # applied where it falls in PROFILES order -- just before "end").
 # Objects are merged key-by-key; arrays (e.g. hooks lists) are concatenated
 # rather than overwritten, so a profile's hooks add to the base set instead of
-# replacing it. Uploaded over the image-baked claude-settings-extra.json;
-# entrypoint.sh merges that into the final ~/.claude/settings.json.
+# replacing it. Staged (like the uploads above) to /sandbox/claude-settings-extra.json;
+# entrypoint.sh merges that over the image-baked settings into the final
+# ~/.claude/settings.json.
 TMP_SETTINGS="$(mktemp)"
 cp "${PROFILE_DIR_OF[${PROFILES[0]}]}/claude-settings.json" "$TMP_SETTINGS"
 
@@ -738,58 +1124,38 @@ merge_claude_settings() {
 for name in "${PROFILES[@]:1}"; do
     merge_claude_settings "${PROFILE_DIR_OF[$name]}/claude-settings.json"
 done
+# Optional per-run overlay generated by .profile-local/pre-claude.sh in this run's temp dir.
+merge_claude_settings "$CLAUDE_RUN_TMP/claude-settings.json"
 
-UPLOAD_ARGS+=(--upload "$TMP_SETTINGS:/sandbox/claude-settings-extra.json")
+mkdir -p "$UPLOAD_STAGING_DIR/sandbox"
+cp "$TMP_SETTINGS" "$UPLOAD_STAGING_DIR/sandbox/claude-settings-extra.json"
+chmod a+r "$UPLOAD_STAGING_DIR/sandbox/claude-settings-extra.json"
 
-NO_GIT_IGNORE_ARGS=()
-[ ${#UPLOAD_ARGS[@]} -gt 0 ] && NO_GIT_IGNORE_ARGS+=(--no-git-ignore)
-
-# Parse `mounts` lists ({source, target} pairs) from each active profile's
-# config.yaml (the workdir's own .sandbox/config.yaml counts as a profile
-# here too) into extra host bind mounts alongside the workdir bind mount
-# below. A relative `source` resolves against the directory containing that
-# config.yaml (same convention as `upload`) -- for the workdir's own
-# config.yaml, that's $WORKDIR/.sandbox, since .sandbox/ is that profile's
-# dir. `target` may be absolute (used as-is), relative (resolved under
-# /sandbox/development/), or omitted (defaults to
-# /sandbox/development/<source-folder-name>).
+# Re-resolve `mounts` now that the per-run overlay (which a pre-claude.sh may
+# have created) is part of PROFILES, and turn the TSV into driver mount JSON.
 EXTRA_MOUNTS_JSON=()
-collect_mounts() {
-    local yaml_file="$1" base_dir="$2"
-    [ -f "$yaml_file" ] || return 0
-    local tsv; tsv="$(yq -o=tsv '(.mounts // [])[] | [.source, (.target // "")]' "$yaml_file")"
-
-    while IFS=$'\t' read -r src tgt; do
-        [ -z "$src" ] && continue
-        [[ "$src" = /* ]] || src="$base_dir/$src"
-        if [ ! -e "$src" ]; then
-            echo "Error: mount source not found: $src" >&2
-            exit 1
-        fi
-        src="$(realpath -m "$src")"
-        if [ -z "$tgt" ]; then
-            tgt="/sandbox/development/$(basename "$src")"
-        elif [[ "$tgt" != /* ]]; then
-            tgt="/sandbox/development/$tgt"
-        fi
-        EXTRA_MOUNTS_JSON+=("$(jq -nc --arg src "$src" --arg tgt "$tgt" '{type:"bind",source:$src,target:$tgt,read_only:false}')")
-    done <<< "$tsv"
-}
-
-for name in "${PROFILES[@]}"; do
-    collect_mounts "${PROFILE_DIR_OF[$name]}/config.yaml" "${PROFILE_DIR_OF[$name]}"
-done
+CLAUDE_BIND_MOUNTS="$(resolve_mounts)"
+while IFS=$'\t' read -r src tgt; do
+    [ -z "$src" ] && continue
+    EXTRA_MOUNTS_JSON+=("$(jq -nc --arg src "$src" --arg tgt "$tgt" '{type:"bind",source:$src,target:$tgt,read_only:false}')")
+done <<< "$CLAUDE_BIND_MOUNTS"
 
 # Build driver config: bind-mount the workdir + named volume for .claude/projects,
-# plus any extra mounts collected above. Same mounts under both keys so podman
-# works as a drop-in docker replacement.
+# the upload staging dir (see collect_uploads above; entrypoint.sh copies its
+# contents to their real target paths), plus any extra mounts collected
+# above. Same mounts under both keys so podman works as a drop-in docker
+# replacement.
+# The vm driver rejects `volume` mounts, so it gets a bind of
+# $PROJECTS_BIND_DIR for .claude/projects instead.
 DRIVER_MOUNTS_ARR=(
     "{\"type\":\"bind\",\"source\":\"$(pwd)\",\"target\":\"/sandbox/development/$PROJECT_NAME\",\"read_only\":false}"
-    "{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}"
+    "{\"type\":\"bind\",\"source\":\"$UPLOAD_STAGING_DIR\",\"target\":\"/sandbox/.upload-staging\",\"read_only\":true}"
     "${EXTRA_MOUNTS_JSON[@]}"
 )
-DRIVER_MOUNTS="[$(IFS=,; echo "${DRIVER_MOUNTS_ARR[*]}")]"
-DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$DRIVER_MOUNTS},\"podman\":{\"mounts\":$DRIVER_MOUNTS}}"
+PROJECTS_VOLUME_MOUNT="{\"type\":\"volume\",\"source\":\"$VOLUME_NAME\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}"
+PROJECTS_BIND_MOUNT="{\"type\":\"bind\",\"source\":\"$PROJECTS_BIND_DIR\",\"target\":\"/sandbox/.claude/projects\",\"read_only\":false}"
+DRIVER_MOUNTS="[$(IFS=,; echo "${DRIVER_MOUNTS_ARR[*]}")"
+DRIVER_CONFIG_JSON="{\"docker\":{\"mounts\":$DRIVER_MOUNTS,$PROJECTS_VOLUME_MOUNT]},\"podman\":{\"mounts\":$DRIVER_MOUNTS,$PROJECTS_VOLUME_MOUNT]},\"vm\":{\"mounts\":$DRIVER_MOUNTS,$PROJECTS_BIND_MOUNT]}}"
 
 # Build every profile-*/Dockerfile in ascending profile-number order
 # (profile-<NNN>-<name>), always, regardless of which profiles (if any) were
@@ -813,6 +1179,10 @@ while IFS= read -r profile_dir; do
     [[ "$profile_dir" =~ ^profile-[0-9]+-(.+)$ ]] || { echo "Error: profile dir '$profile_dir' doesn't match profile-<NNN>-<name>" >&2; exit 1; }
     DOCKER_LAYERS+=("$profile_dir"$'\t'"$SCRIPT_DIR/$profile_dir"$'\t'"openshell-sandbox-${BASH_REMATCH[1]}")
 done < <(find "$SCRIPT_DIR" -maxdepth 1 -type d -name 'profile-*' -printf '%f\n')
+# .profile-local/ sorts right after profile-000-begin/ (its files overlay the
+# base but no repo profile); the "profile-000-local" key only exists to place
+# it in that order.
+[ -f "$LOCAL_PROFILE_DIR/Dockerfile" ] && DOCKER_LAYERS+=("profile-000-local"$'\t'"$LOCAL_PROFILE_DIR"$'\t'"openshell-sandbox-local")
 [ -d "$WORKDIR/.sandbox" ] && DOCKER_LAYERS+=("profile-998-workdir"$'\t'"$WORKDIR/.sandbox"$'\t'"openshell-sandbox-$WORKDIR_HASH")
 mapfile -t DOCKER_LAYERS < <(printf '%s\n' "${DOCKER_LAYERS[@]}" | sort)
 
@@ -836,13 +1206,9 @@ done
 
 # $CURRENT_IMAGE is now the fully-layered image (every profile, including the
 # workdir's own Dockerfile and profile-999-end's finalize step, already
-# applied above). DOCKERFILE defaults to a pass-through Dockerfile pointing
-# at it, since `openshell sandbox create --from` takes a Dockerfile path, not
-# a bare image tag.
+# applied above). `openshell sandbox create --from` (0.1.0+) takes an image
+# reference and no longer builds Dockerfiles, so it gets this tag directly.
 FROM_IMAGE="$CURRENT_IMAGE"
-TMP_BASE_DOCKERFILE_DIR="$(mktemp -d)"
-printf 'FROM %s\n' "$FROM_IMAGE" > "$TMP_BASE_DOCKERFILE_DIR/Dockerfile"
-DOCKERFILE="$TMP_BASE_DOCKERFILE_DIR/Dockerfile"
 
 # Optional pre-entrypoint.sh scripts: each active profile may provide one
 # (profile-<NNN>-<name>/pre-entrypoint.sh, run in profile order; the workdir's
@@ -869,7 +1235,6 @@ if [ ${#PRE_ENTRYPOINT_SCRIPTS[@]} -gt 0 ]; then
     FROM_IMAGE="openshell-sandbox-$WORKDIR_HASH-customized"
     echo "Building customized workdir sandbox image '$FROM_IMAGE'..."
     docker build -t "$FROM_IMAGE" -f "$PRE_ENTRYPOINT_CTX/Dockerfile" "$PRE_ENTRYPOINT_CTX"
-    DOCKERFILE="$PRE_ENTRYPOINT_CTX/Dockerfile"
 fi
 
 # Create sandbox
@@ -881,20 +1246,54 @@ echo "with policy '$TMP_POLICY'"
 NO_KEEP_ARGS=(--no-keep)
 [ ${#PORT_ARGS[@]} -gt 0 ] && NO_KEEP_ARGS=()
 
+# Extra forwards need a running sandbox, but `sandbox create` blocks in the
+# foreground, so a background loop retries until each forward starts.
+if [ ${#EXTRA_PORTS[@]} -gt 0 ]; then
+    (
+        for port in "${EXTRA_PORTS[@]}"; do
+            for _ in $(seq 1 120); do
+                openshell forward start "$port" "$SANDBOX_NAME" -d >/dev/null 2>&1 && break
+                sleep 1
+            done
+        done
+    ) &
+    FORWARD_PID=$!
+fi
+
+# Record the workdir and the fully-resolved profile set on the sandbox so
+# `claude.sh ls` can show them. PROFILES already includes every profile
+# activated by CLI flags, config.yaml `profiles:` dependencies, .profile-local
+# and the workdir's own .sandbox/, not just the CLI ones.
+# One label per active profile (`profile.<name>=true`) so the full set fits
+# ls regardless of count — a single joined value would hit the 63-char label
+# cap. begin/end are omitted (always-on bookends); names cannot contain '.',
+# so the computed keys are valid label names.
+# workdir is sanitized to label-safe chars (basenames may contain spaces etc.).
+LABEL_ARGS=()
+for name in "${PROFILES[@]}"; do
+    case "$name" in begin|end) continue ;; esac
+    LABEL_ARGS+=(--label "profile.$name=true")
+done
+WORKDIR_LABEL="$(printf '%s' "$PROJECT_NAME" | tr -c 'A-Za-z0-9_.-' '-' | sed 's/^[-_.]*//; s/[-_.]*$//' | cut -c1-63)"
+[ -n "$WORKDIR_LABEL" ] && LABEL_ARGS+=(--label "workdir=$WORKDIR_LABEL")
+
+# `sandbox create` doesn't allow --upload alongside a trailing command, so
+# uploads are handled entirely via the UPLOAD_STAGING_DIR bind mount (already
+# folded into DRIVER_CONFIG_JSON above) instead -- entrypoint.sh copies it
+# into place before anything else runs.
 openshell sandbox create \
     --name "$SANDBOX_NAME" \
-    --from "$DOCKERFILE" \
+    --from "$FROM_IMAGE" \
     "${NO_KEEP_ARGS[@]}" \
     --tty \
     "${GPU_ARGS[@]}" \
     "${PORT_ARGS[@]}" \
+    "${LABEL_ARGS[@]}" \
     --env NODE_USE_ENV_PROXY=0 \
     --env "PROJECT_NAME=$PROJECT_NAME" \
     "${ENV_ARGS[@]}" \
-    "${UPLOAD_ARGS[@]}" \
-    "${NO_GIT_IGNORE_ARGS[@]}" \
     --provider "$PROVIDER_NAME" \
     --policy "$TMP_POLICY" \
     --driver-config-json "$DRIVER_CONFIG_JSON" \
     --no-auto-providers \
-    -- /sandbox/entrypoint.sh "bash"
+    -- /sandbox/entrypoint.sh bash

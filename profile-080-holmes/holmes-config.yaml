@@ -66,3 +66,5 @@ toolsets:
     enabled: false
   cilium/core:
     enabled: false
+  kubernetes/krew-extras:
+    enabled: false

@@ -3,7 +3,7 @@ network_policies:
     name: holmes-to-anthropic
     endpoints:
       - host: $ANTHROPIC_HOSTNAME
-        port: 443
+        port: $ANTHROPIC_PORT
         protocol: rest
         enforcement: enforce
         access: full

@@ -1,20 +1,31 @@
 FROM openshell-sandbox-base
 
-# Amazon Corretto 21 (LTS) JDK — official Corretto "latest" tarball for this major
+# Amazon Corretto 25 (LTS) JDK — official Corretto "latest" tarball for this major
 # version. Installed under the sandbox user's home dir (not /usr/local) so cacerts
 # and everything else is user-owned from extraction onward — no root/chown dance
 # needed for the runtime CA import in pre-entrypoint.sh. Base image already ends on
 # USER 1000, so this (and the Maven install below) run as that user natively.
-RUN curl -fsSL https://corretto.aws/downloads/latest/amazon-corretto-21-x64-linux-jdk.tar.gz -o /tmp/corretto.tar.gz && \
-    mkdir -p /sandbox/corretto-21 && \
-    tar -xzf /tmp/corretto.tar.gz -C /sandbox/corretto-21 --strip-components=1 && \
+RUN curl -fsSL https://corretto.aws/downloads/latest/amazon-corretto-25-x64-linux-jdk.tar.gz -o /tmp/corretto.tar.gz && \
+    mkdir -p /sandbox/corretto-25 && \
+    tar -xzf /tmp/corretto.tar.gz -C /sandbox/corretto-25 --strip-components=1 && \
     rm /tmp/corretto.tar.gz && \
     mkdir -p /sandbox/.local/bin && \
-    ln -s /sandbox/corretto-21/bin/java /sandbox/.local/bin/java && \
-    ln -s /sandbox/corretto-21/bin/javac /sandbox/.local/bin/javac && \
-    ln -s /sandbox/corretto-21/bin/keytool /sandbox/.local/bin/keytool
+    ln -s /sandbox/corretto-25/bin/java /sandbox/.local/bin/java && \
+    ln -s /sandbox/corretto-25/bin/javac /sandbox/.local/bin/javac && \
+    ln -s /sandbox/corretto-25/bin/keytool /sandbox/.local/bin/keytool
 
-ENV JAVA_HOME=/sandbox/corretto-21
+ENV JAVA_HOME=/sandbox/corretto-25
+
+# Eclipse JDT.LS (Java language server) for the official jdtls-lsp plugin.
+# The "latest" snapshot tarball tar-extracts to config_linux/, plugins/, etc.
+ENV JDTLS_HOME=/sandbox/jdtls
+RUN mkdir -p "$JDTLS_HOME" && \
+    curl -fsSL https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz -o /tmp/jdtls.tar.gz && \
+    tar -xzf /tmp/jdtls.tar.gz -C "$JDTLS_HOME" && \
+    rm /tmp/jdtls.tar.gz && \
+    printf '#!/usr/bin/env bash\nmkdir -p "${JDTLS_DATA_DIR:-$HOME/.cache/jdtls-workspace}"\nexec %s/bin/java -Declipse.application=org.eclipse.jdt.ls.core.id1 -Dosgi.bundles.defaultStartLevel=4 -Declipse.product=org.eclipse.jdt.ls.core.product -Xmx1G --add-modules=ALL-SYSTEM --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -jar %s/plugins/org.eclipse.equinox.launcher_*.jar -configuration %s/config_linux -data "${JDTLS_DATA_DIR:-$HOME/.cache/jdtls-workspace}" "$@"\n' \
+        "$JAVA_HOME" "$JDTLS_HOME" "$JDTLS_HOME" > /sandbox/.local/bin/jdtls && \
+    chmod +x /sandbox/.local/bin/jdtls
 
 # Apache Maven — official binary tarball from dlcdn.apache.org.
 ENV MAVEN_VERSION=3.9.16
@@ -63,3 +74,5 @@ COPY --chown=1000:1000 hooks/crap4java-check.sh /sandbox/.claude/hooks/crap4java
 COPY --chown=1000:1000 hooks/semgrep-java-check.sh /sandbox/.claude/hooks/semgrep-java-check.sh
 COPY --chown=1000:1000 hooks/spotbugs-check.sh /sandbox/.claude/hooks/spotbugs-check.sh
 COPY --chown=1000:1000 hooks/pitest-check.sh /sandbox/.claude/hooks/pitest-check.sh
+
+RUN /sandbox/.local/bin/claude plugin install jdtls-lsp@claude-plugins-official

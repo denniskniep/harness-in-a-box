@@ -117,7 +117,10 @@ RUN uv venv --python 3.14.3 --seed /sandbox/.venv && \
     # get a sane PATH and prompt.  Without these, bash sources nothing
     # under /sandbox and tools like VS Code Remote-SSH may mis-detect
     # the platform.
-    printf 'export PATH="/sandbox/.venv/bin:/usr/local/bin:/sandbox/.local/bin:/usr/bin:/bin"\nexport VIRTUAL_ENV="/sandbox/.venv"\nexport UV_PYTHON_INSTALL_DIR="/sandbox/.uv/python"\nexport PS1="\\u@\\h:\\w\\$ "\n' \
+    # HISTFILE lives in the per-workdir .claude/projects volume so shell
+    # history persists across sandbox recreation. histappend + `history -a`
+    # flush each command as it runs, so history also survives a hard kill.
+    printf 'export PATH="/sandbox/.venv/bin:/usr/local/bin:/sandbox/.local/bin:/usr/bin:/bin"\nexport VIRTUAL_ENV="/sandbox/.venv"\nexport UV_PYTHON_INSTALL_DIR="/sandbox/.uv/python"\nexport PS1="\\u@\\h:\\w\\$ "\nexport HISTFILE="/sandbox/.claude/projects/.bash_history"\nexport HISTSIZE=100000\nexport HISTFILESIZE=100000\nshopt -s histappend\nexport PROMPT_COMMAND="history -a"\n' \
         > /sandbox/.bashrc && \
     printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > /sandbox/.profile   
 
@@ -140,6 +143,13 @@ COPY deactivate-agents.sh /sandbox/deactivate-agents.sh
 RUN ln -s /sandbox/activate-agents.sh /usr/local/bin/ActivateAgents && \
     ln -s /sandbox/deactivate-agents.sh /usr/local/bin/DeactivateAgents
 
+# EnablePlugin <name>: idempotent `claude plugin enable` -- succeeds if the
+# plugin is already enabled (pre-entrypoint.d scripts run under `set -e` and
+# may run more than once against the same container), but still propagates
+# any other failure instead of masking it.
+COPY enable-plugin.sh /sandbox/enable-plugin.sh
+RUN ln -s /sandbox/enable-plugin.sh /usr/local/bin/EnablePlugin
+
 COPY yolo.sh /sandbox/yolo.sh
 RUN ln -s /sandbox/yolo.sh /usr/local/bin/yolo
 
@@ -157,8 +167,9 @@ COPY --chown=1000:1000 skills/clean-architecture /sandbox/.claude/skills/clean-a
 RUN /sandbox/deactivate-skills.sh "clean-architecture"
 COPY --chown=1000:1000 hooks/clean-architecture-activate.sh /sandbox/.claude/hooks/clean-architecture-activate.sh
 
-# Shared defer-marker helper for the Go/Java quality-check Stop hooks (see
-# profile-050-go, profile-070-java) -- inert unless one of those hooks sources it.
+# Shared defer-marker helper for the Go/Java/Rust quality-check Stop hooks (see
+# profile-050-go, profile-070-java, profile-100-rust) -- inert unless one of
+# those hooks sources it.
 COPY --chown=1000:1000 hooks/quality-defer-lib.sh /sandbox/.claude/hooks/quality-defer-lib.sh
 
 ENTRYPOINT ["/bin/bash"]

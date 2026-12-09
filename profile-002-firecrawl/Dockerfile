@@ -5,7 +5,10 @@ USER root
 # -------------
 # firecrawl-cli (https://github.com/firecrawl/firecrawl)
 # -------------
-RUN npm install -g firecrawl-cli
+# 1.19.18 pairs with server v2.11.0; >=1.24 sends cloud-only search fields
+# (toolDetail, alexandria) that the self-hosted API rejects with 400/403.
+RUN npm install -g firecrawl-cli@1.19.18 \
+    && ! grep -qE "toolDetail|alexandria" "$(npm root -g)/firecrawl-cli/dist/commands/search.js"
 
 USER 1000
 

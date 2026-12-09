@@ -9,3 +9,4 @@ network_policies:
         access: full
     binaries:
       - path: /usr/bin/node
+      - path: /sandbox/.local/bin/claude

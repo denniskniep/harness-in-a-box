@@ -4,5 +4,5 @@
 # container-start setup.
 set -euo pipefail
 
-# /sandbox/.local/bin/claude plugin enable my-plugin
+# /sandbox/enable-plugin.sh my-plugin
 # /sandbox/activate-skills.sh "my-skill"

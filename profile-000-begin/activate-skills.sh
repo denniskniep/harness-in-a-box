@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Sets skillOverrides[<skill>]="on" for every skill under
-# /sandbox/.claude/skills whose name starts with the given prefix.
+# Sets skillOverrides[<skill>]="on" for the skill under
+# /sandbox/.claude/skills named exactly <prefix>, or -- when no directory has
+# that exact name -- for every skill whose name starts with <prefix>.
 # Usable both as a Dockerfile RUN step and from pre-entrypoint.d scripts
 # (e.g. a profile re-enabling its own skills when actually active this run).
 prefix="${1:?Usage: ActivateSkills <prefix>}"
@@ -10,9 +11,13 @@ settings="/sandbox/.claude/settings.json"
 skills_dir="/sandbox/.claude/skills"
 
 names=()
-for d in "$skills_dir"/"$prefix"*/; do
-    [ -d "$d" ] && names+=("$(basename "$d")")
-done
+if [ -d "$skills_dir/$prefix" ]; then
+    names=("$prefix")
+else
+    for d in "$skills_dir"/"$prefix"*/; do
+        [ -d "$d" ] && names+=("$(basename "$d")")
+    done
+fi
 [ ${#names[@]} -eq 0 ] && exit 0
 
 mkdir -p "$(dirname "$settings")"

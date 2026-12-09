@@ -1,0 +1,32 @@
+# Registries the Docker VM pulls through. Each gets its own pull-through cache
+# in the sandbox, reachable from the VM under the registry's own hostname.
+#
+#   upstream  where the cache fetches from (default: https://<name>). Docker Hub
+#             needs it spelled out: docker.io is only the client-side alias, the
+#             registry API lives at registry-1.docker.io.
+#   aliases   extra hostnames the VM resolves to this registry (the upstream's
+#             hostname and the name itself are always included).
+#   hosts     extra hosts the sandbox network policy must allow for this
+#             registry: token servers and blob/CDN redirect targets. Registries
+#             do not publish these; when a pull is denied, add the host named in
+#             the denial here. Wildcards need >= 3 DNS labels.
+#
+# The sandbox network policy is generated from this file on the host, so a
+# registry missing here is also blocked inside the sandbox.
+registries:
+  docker.io:
+    upstream: https://registry-1.docker.io
+    aliases: [index.docker.io]
+    hosts:
+      - auth.docker.io
+      - production.cloudflare.docker.com
+      - production.cloudfront.docker.com
+      - "**.r2.cloudflarestorage.com"
+  ghcr.io:
+    upstream: https://ghcr.io
+    hosts:
+      - pkg-containers.githubusercontent.com
+  quay.io:
+    upstream: https://quay.io
+  # registry.k8s.io:
+  #   upstream: https://registry.k8s.io

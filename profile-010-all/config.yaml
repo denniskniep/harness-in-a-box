@@ -6,8 +6,10 @@ profiles:
   - litefuse
   - gsd
   - superpowers
+  - matt
   - review
   - go
   - wails
+  - rust
   - javascript
   - java

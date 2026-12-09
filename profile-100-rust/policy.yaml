@@ -1,0 +1,44 @@
+network_policies:
+  rust_dependencies:
+    name: Cargo dependencies
+    endpoints:
+      # Sparse registry index and crate downloads.
+      - host: index.crates.io
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+      - host: static.crates.io
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+      - host: crates.io
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+      # rustup toolchain/component downloads.
+      - host: static.rust-lang.org
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: full
+
+    binaries:
+      # rustup shims (initial exec) ...
+      - path: /sandbox/.cargo/bin/cargo
+      - path: /sandbox/.cargo/bin/rustup
+      - path: /sandbox/.cargo/bin/cargo-audit
+      # ... and the real toolchain binaries the shims re-exec into (binary
+      # identity is resolved via /proc/pid/exe).
+      - path: /sandbox/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo
+      - path: /sandbox/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc
+      
+      - path: /sandbox/.rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/cargo
+      - path: /sandbox/.rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/rustc
+
+      - path: /usr/bin/curl

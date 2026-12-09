@@ -41,3 +41,4 @@ network_policies:
 # Supervisor middleware can inspect, deny, or replace admitted HTTP request bodies before provider credentials are injected.
 # Middleware selection is independent of the network_policies rule that admitted the request:
 #network_middlewares:
+

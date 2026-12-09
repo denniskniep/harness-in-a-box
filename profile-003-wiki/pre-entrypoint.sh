@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-/sandbox/.local/bin/claude plugin enable qmd
+/sandbox/enable-plugin.sh qmd
 /sandbox/activate-agents.sh "knowledge-search-local"
 
 cd "/sandbox/development/$PROJECT_NAME"

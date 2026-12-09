@@ -25,6 +25,12 @@ BAR="${FILL// /█}${PAD// /░}"
 
 MINS=$((DURATION_MS / 60000)); SECS=$(((DURATION_MS % 60000) / 1000))
 
+# Terminal width for wrapping the quality-tool line. Claude Code passes COLUMNS
+# from the TUI's stdout; fall back to tput/100 when run outside it.
+COLS="${COLUMNS:-}"
+[[ "$COLS" =~ ^[0-9]+$ ]] || COLS="$(tput cols 2>/dev/null)"
+[[ "$COLS" =~ ^[0-9]+$ ]] || COLS=100
+
 BRANCH=""
 git rev-parse --git-dir > /dev/null 2>&1 && BRANCH=" | 🌿 $(git branch --show-current 2>/dev/null)"
 
@@ -70,7 +76,24 @@ if [ -n "$SESSION_ID" ]; then
             LAST_RUN=" ⏱️$((last_run_diff / 60))m $((last_run_diff % 60))s"
         fi
 
-        IFS=' '; QUALITY="🧪${LAST_RUN} ${entries[*]}"; unset IFS
+        # One logical line, wrapped at the terminal width: the 🧪/⏱️ prefix
+        # appears only once, on the first line. wc -L measures display width
+        # (counts emoji as 2 columns), unlike ${#s}.
+        prefix="🧪${LAST_RUN} "
+        cont=""
+        cur_prefix="$prefix"
+        line=""
+        for entry in "${entries[@]}"; do
+            candidate="${line:+$line }$entry"
+            if [ -n "$line" ] && [ "$(printf '%s\n' "$cur_prefix$candidate" | wc -L)" -gt "$COLS" ]; then
+                QUALITY+="${cur_prefix}${line}"$'\n'
+                line="$entry"
+                cur_prefix="$cont"
+            else
+                line="$candidate"
+            fi
+        done
+        QUALITY+="${cur_prefix}${line}"
     fi
 fi
 

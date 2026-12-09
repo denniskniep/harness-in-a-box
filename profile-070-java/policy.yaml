@@ -24,4 +24,4 @@ network_policies:
       - path: /usr/bin/curl
       - path: /sandbox/.local/bin/mvn
       - path: /sandbox/.local/bin/java
-      - path: /sandbox/coretto-21/bin/java
+      - path: /sandbox/corretto-25/bin/java

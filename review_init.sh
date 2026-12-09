@@ -127,13 +127,14 @@ cmd_init() {
     step "2/4  Fetch PR metadata and comments"
 
     mkdir -p .pr
-    local DETAIL THREADS
-    DETAIL="$(azdo_curl "$BASE?api-version=$API_VERSION")"
-    THREADS="$(azdo_curl "$BASE/threads?api-version=$API_VERSION")"
-    echo "  $(jq '.value | length' <<<"$THREADS") comment thread(s) fetched" >&2
+    # Written to files rather than shell vars: big PRs blow the per-argument size limit
+    # (E2BIG "Argument list too long") if the JSON is passed via --argjson.
+    azdo_curl "$BASE?api-version=$API_VERSION" > .pr/detail.json
+    azdo_curl "$BASE/threads?api-version=$API_VERSION" > .pr/threads.json
+    echo "  $(jq '.value | length' .pr/threads.json) comment thread(s) fetched" >&2
 
     jq -n --argjson id "$PR_ID" --arg url "$PR_URL" --arg org "$ORG" --arg project "$PROJECT" \
-        --arg repo "$REPO" --argjson detail "$DETAIL" --argjson threads "$THREADS" '
+        --arg repo "$REPO" --slurpfile detail .pr/detail.json --slurpfile threads .pr/threads.json '
         {
             pr: {
                 id: $id,
@@ -141,13 +142,13 @@ cmd_init() {
                 organization: $org,
                 project: $project,
                 repository: $repo,
-                title: $detail.title,
-                status: $detail.status,
-                sourceBranch: $detail.sourceRefName,
-                targetBranch: $detail.targetRefName
+                title: $detail[0].title,
+                status: $detail[0].status,
+                sourceBranch: $detail[0].sourceRefName,
+                targetBranch: $detail[0].targetRefName
             },
             comments: [
-                $threads.value[]
+                $threads[0].value[]
                 | select(.isDeleted | not)
                 | {
                     threadId: .id,

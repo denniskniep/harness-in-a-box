@@ -1,0 +1,18 @@
+network_policies:
+  # Docker CLI -> microVM daemon, client-certificate mTLS (tls: skip keeps the
+  # OpenShell proxy from terminating the connection). The port is allocated per
+  # workdir and injected through the per-run profile's env.
+  docker_vm_daemon_api:
+    name: docker_vm_daemon_api
+    endpoints:
+      - host: host.docker.internal
+        port: $AGENT_DOCKER_VM_API_PORT
+        tls: skip
+        enforcement: enforce
+    binaries:
+      - path: /usr/bin/docker
+      - path: /usr/libexec/docker/cli-plugins/docker-compose
+
+# The pull-through registries' upstream endpoints are generated per run from
+# profile-090-docker/registries (see docker-vm.sh's emit_run_profile),
+# so a workdir's own policy.yaml can still add hosts on top.

@@ -17,7 +17,15 @@ A launcher (`claude.sh`) that runs Claude Code inside an [NVIDIA OpenShell](http
 6. Creates/reuses a named Docker volume (`claude-projects-<workdir>-<hash>`) to persist `.claude/projects` across runs
 7. Bind-mounts the workdir into the container at `/sandbox/development/<workdir-basename>` (passed to the container as `$PROJECT_NAME`), launches the sandbox from the fully-layered image with `profile-999-end/entrypoint.sh` as init, and drops into a bash shell
 
-`claude.sh --down` tears down this launcher's providers/sandboxes and every profile's bundled compose app found on disk (e.g. `profile-070-litefuse`'s observability stack, `profile-060-ntfy`'s notification-bridge — regardless of which profiles were passed as flags to `--down`).
+`claude.sh --down` tears down only this workdir's sandboxes/providers and its Docker VM. `claude.sh --down --all` additionally tears down every workdir's sandboxes/providers/VM and every profile's bundled compose app found on disk (e.g. `profile-070-litefuse`'s observability stack, `profile-060-ntfy`'s notification-bridge — regardless of which profiles were passed as flags to `--down`).
+
+## Docker layer budget
+
+Every `RUN`/`COPY`/`ADD` in any profile Dockerfile adds a layer to the final image (the profiles are chained, not squashed), and the kernel/overlayfs limit on stacked layers is finite — going over it fails the build with `too many layers`. Keep the count low:
+
+- Copy a whole directory in one instruction (`COPY --chown=... hooks/ /sandbox/.claude/hooks/`) instead of one `COPY` per file — the destination dir is created automatically and the build context is the profile dir.
+- Combine related `RUN` steps with `&&` when they share a base (e.g. one `npm install` instead of one per package).
+- Don't add a layer for something an upload/`config.yaml`/bind mount could deliver instead.
 
 ## Architecture
 

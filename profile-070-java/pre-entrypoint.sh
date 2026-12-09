@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+/sandbox/enable-plugin.sh jdtls-lsp
+
 # OpenShell intercepts outbound TLS with its own CA (network policy enforcement)
 # JVM keeps its own separate cacerts store with no equivalent env var, so mvn/java fail
 # TLS validation (PKIX path building failed) without this. The CA is injected by OpenShell at
 # container start, so it can't be imported at image build time.
-KEYTOOL=/sandbox/corretto-21/bin/keytool
+KEYTOOL=/sandbox/corretto-25/bin/keytool
 
 if [ -f /etc/openshell-tls/openshell-ca.pem ] && \
    ! "$KEYTOOL" -list -cacerts -storepass changeit -alias openshell-sandbox-ca >/dev/null 2>&1; then
